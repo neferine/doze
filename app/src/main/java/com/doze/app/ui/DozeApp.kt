@@ -1,0 +1,1032 @@
+package com.doze.app.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.dp
+import com.doze.app.data.AppContainer
+import com.doze.app.playback.PlayerConnection
+import com.doze.app.ui.album.AlbumScreen
+import com.doze.app.ui.artist.ArtistScreen
+import com.doze.app.ui.category.CategoryScreen
+import com.doze.app.ui.components.AddToPlaylistDialog
+import com.doze.app.ui.components.DozeSplash
+import com.doze.app.ui.components.LibraryIcon
+import com.doze.app.ui.components.blockTouchesBehind
+import com.doze.app.ui.components.screenInsets
+import com.doze.app.ui.onboarding.OnboardingScreen
+import com.doze.app.ui.search.ListeningOverlay
+import com.doze.app.ui.components.MicIcon
+import com.doze.app.ui.home.HomeScreen
+import com.doze.app.ui.home.HomeViewModel
+import com.doze.app.ui.library.LibraryDetailPage
+import com.doze.app.ui.library.LibraryPage
+import com.doze.app.ui.library.LibraryScreen
+import com.doze.app.ui.library.PlaylistDetailScreen
+import com.doze.app.ui.library.LibraryViewModel
+import com.doze.app.ui.player.NowPlayingScreen
+import com.doze.app.ui.player.PlayerBar
+import com.doze.app.ui.search.SearchOverlay
+import com.doze.app.ui.search.SearchViewModel
+import com.doze.app.ui.settings.SettingsScreen
+import com.doze.core.CategoryItem
+import com.doze.core.ItemKind
+import com.doze.core.SongItem
+import com.doze.core.classifiedKind
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+private enum class Tab { HOME, LIBRARY }
+
+// Saveable savers so navigation state survives rotation/process death. SongItem/CategoryItem are plain
+// innertube models (not Parcelable), so they are encoded as string lists (browseId, title, thumbnail,
+// subtitle, params, kind).
+private fun encodeSongItem(item: SongItem): List<String> = listOf(
+    item.browseId.orEmpty(),
+    item.title,
+    item.thumbnailUrl.orEmpty(),
+    item.subtitle,
+    item.browseParams.orEmpty(),
+    item.kind.name,
+)
+
+private fun decodeSongItem(parts: List<String>): SongItem = SongItem(
+    id = "",
+    title = parts.getOrElse(1) { "" },
+    subtitle = parts.getOrElse(3) { "" },
+    thumbnailUrl = parts.getOrElse(2) { "" }.ifBlank { null },
+    browseId = parts.getOrElse(0) { "" }.ifBlank { null },
+    kind = runCatching { ItemKind.valueOf(parts.getOrElse(5) { "" }) }
+        .getOrDefault(ItemKind.UNKNOWN),
+    browseParams = parts.getOrElse(4) { "" }.ifBlank { null },
+)
+
+private val ArtistStackSaver = listSaver<List<SongItem>, List<String>>(
+    save = { stack -> stack.map { encodeSongItem(it) } },
+    restore = { saved -> saved.map { decodeSongItem(it) } },
+)
+
+private val SongItemSaver = listSaver<SongItem?, List<String>>(
+    save = { item -> item?.let { listOf(encodeSongItem(it)) } ?: emptyList() },
+    restore = { saved -> saved.firstOrNull()?.let { decodeSongItem(it) } },
+)
+
+private val CategoryItemSaver = listSaver<CategoryItem?, List<String>>(
+    save = { item ->
+        item?.let {
+            listOf(
+                listOf(it.title, it.browseId, it.params.orEmpty(), it.colorArgb?.toString().orEmpty())
+            )
+        } ?: emptyList()
+    },
+    restore = { saved ->
+        saved.firstOrNull()?.let { parts ->
+            CategoryItem(
+                title = parts.getOrElse(0) { "" },
+                browseId = parts.getOrElse(1) { "" },
+                params = parts.getOrElse(2) { "" }.ifBlank { null },
+                colorArgb = parts.getOrElse(3) { "" }.toLongOrNull(),
+            )
+        }
+    },
+)
+
+private val PlaylistIdSaver = listSaver<Long?, String>(
+    save = { value -> if (value == null) emptyList() else listOf(value.toString()) },
+    restore = { saved -> saved.firstOrNull()?.toLongOrNull() },
+)
+
+@Composable
+fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity: ConnectivityMonitor) {
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    // First-launch boundary.
+    var onboarded by remember { mutableStateOf<Boolean?>(null) }
+    var showIdentify by remember { mutableStateOf(false) }
+    // Songs whose download is running, so the player can show a spinner on the download action instead of
+    // announcing it in a floater.
+    val downloadingIds by container.downloader.inFlight.collectAsState()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    // Identify music needs the mic: ask at the tap, then open the listening overlay.
+    val micPermission = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+    ) { granted -> if (granted) showIdentify = true }
+    fun startIdentify() {
+        if (context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            showIdentify = true
+        } else {
+            micPermission.launch(android.Manifest.permission.RECORD_AUDIO)
+        }
+    }
+    LaunchedEffect(Unit) {
+        onboarded = container.onboarded()
+    }
+    if (onboarded != true) {
+        if (onboarded == false) {
+            OnboardingScreen(
+                onContinue = {
+                    scope.launch {
+                        container.setOnboarded()
+                        onboarded = true
+                    }
+                },
+            )
+        }
+        return
+    }
+
+    val homeViewModel = remember { HomeViewModel(container) }
+    val searchViewModel = remember { SearchViewModel(container) }
+    val libraryViewModel = remember { LibraryViewModel(container) }
+
+    // Shell navigation state is saveable — rotation and process death restore the same tab/overlay/stack
+    // (playback itself persists in the service).
+    var tab by rememberSaveable { mutableStateOf(Tab.HOME) }
+    var showSettings by rememberSaveable { mutableStateOf(false) }
+    var showPlayer by rememberSaveable { mutableStateOf(false) }
+    /**
+     * Artist page navigation stack (tapped ARTIST rows); last = visible page, empty = closed.
+     */
+    var artistStack by rememberSaveable(stateSaver = ArtistStackSaver) {
+        mutableStateOf<List<SongItem>>(emptyList())
+    }
+    val artistSeed = artistStack.lastOrNull()
+
+    var collectionSeed by rememberSaveable(stateSaver = SongItemSaver) {
+        mutableStateOf<SongItem?>(null)
+    }
+
+    var categorySeed by rememberSaveable(stateSaver = CategoryItemSaver) {
+        mutableStateOf<CategoryItem?>(null)
+    }
+
+    var playlistId by rememberSaveable(stateSaver = PlaylistIdSaver) {
+        mutableStateOf<Long?>(null)
+    }
+    /**
+     * Library sub-page (favorites/downloads/history/playlists); MAIN = the overview.
+     */
+    var libraryPage by rememberSaveable { mutableStateOf(LibraryPage.MAIN) }
+
+    var pendingAddSong by remember { mutableStateOf<SongItem?>(null) }
+    var searchOpen by rememberSaveable { mutableStateOf(false) }
+    var searchExpanded by rememberSaveable { mutableStateOf(false) }
+    var floaterMessage by remember { mutableStateOf<String?>(null) }
+    var floaterIsError by remember { mutableStateOf(false) }
+
+    fun showFloater(message: String, isError: Boolean = false) {
+        floaterIsError = isError
+        floaterMessage = message
+    }
+
+    var previousOnline by remember { mutableStateOf(connectivity.isOnline) }
+    LaunchedEffect(connectivity.isOnline) {
+        val now = connectivity.isOnline
+        if (now != previousOnline) {
+            previousOnline = now
+            if (now) showFloater("You're back online")
+        }
+    }
+    LaunchedEffect(connection.playbackError) {
+        val error = connection.playbackError
+        if (error != null) showFloater(error, isError = true)
+    }
+
+    LaunchedEffect(connectivity.isOnline) {
+        if (connectivity.isOnline && homeViewModel.state.browseError != null) {
+            homeViewModel.load()
+        }
+        if (connectivity.isOnline) {
+            searchViewModel.retrySubmittedIfError()
+        }
+    }
+    LaunchedEffect(floaterMessage) {
+        if (floaterMessage != null) {
+            delay(3200)
+            floaterMessage = null
+        }
+    }
+
+    fun closeSearch() {
+        searchViewModel.clearQuery()
+        searchOpen = false
+        searchExpanded = false
+    }
+
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+
+    /**
+     * Pop one artist page: related-artist → previous artist; top artist → back to search/tab.
+     */
+    fun closeArtist() {
+        focusManager.clearFocus()
+        keyboardController?.hide()
+        artistStack = artistStack.dropLast(1)
+    }
+
+    LaunchedEffect(connection.hasQueue) {
+        if (!connection.hasQueue) showPlayer = false
+    }
+
+    LaunchedEffect(connection.controller) {
+        val c = connection.controller ?: return@LaunchedEffect
+        if (c.mediaItemCount == 0) {
+            container.savedQueue()?.let { connection.restoreQueue(it) }
+        }
+        var hadQueue = connection.hasQueue
+        while (true) {
+            delay(10_000)
+            if (connection.hasQueue) {
+                hadQueue = true
+                container.saveQueue(connection.queueItems, connection.currentIndex, connection.positionMs())
+            } else if (hadQueue) {
+                hadQueue = false
+                container.clearSavedQueue()
+            }
+        }
+    }
+    BackHandler(
+        enabled = showSettings || showPlayer || playlistId != null || collectionSeed != null ||
+            categorySeed != null || artistStack.isNotEmpty() || searchOpen ||
+            libraryPage != LibraryPage.MAIN
+    ) {
+        when {
+            showSettings -> showSettings = false
+            showPlayer -> showPlayer = false
+            playlistId != null -> playlistId = null
+            collectionSeed != null -> collectionSeed = null
+            categorySeed != null -> categorySeed = null
+            libraryPage != LibraryPage.MAIN -> libraryPage = LibraryPage.MAIN
+            artistStack.isNotEmpty() -> closeArtist()
+            searchExpanded -> searchExpanded = false
+            else -> closeSearch()
+        }
+    }
+
+    fun showMessage(message: String) {
+        showFloater(message)
+    }
+
+    // Only failed downloads surface as a floater now - success is shown by the player's own check mark, so
+    // it stays quiet.
+    LaunchedEffect(Unit) {
+        container.downloader.events.collect { message ->
+            if (message.startsWith("Download failed")) showFloater(message, isError = true)
+        }
+    }
+
+    fun playItems(items: List<SongItem>, index: Int) {
+        val tapped = items.getOrNull(index)
+        if (tapped?.isPlayable == true) {
+            connection.playItems(items, index)
+        } else {
+            showMessage("Album and playlist pages are coming in the next phase.")
+        }
+    }
+
+    /**
+     * Open the artist page for a tapped ARTIST row (search tabs / related artists), pushing onto the back
+     * stack.
+     */
+    fun openArtist(item: SongItem) {
+        if (item.classifiedKind == ItemKind.ARTIST && !item.browseId.isNullOrBlank()) {
+            keyboardController?.hide()
+            if (artistStack.lastOrNull()?.browseId != item.browseId) {
+                artistStack = artistStack + item
+            }
+        } else {
+            showMessage("Album and playlist pages are coming in the next phase.")
+        }
+    }
+
+    /**
+     * Route a tapped catalogue row: artist → artist page; album/playlist → collection page.
+     */
+    fun handleCatalogueTap(item: SongItem) {
+        when (item.classifiedKind) {
+            ItemKind.ARTIST -> openArtist(item)
+            ItemKind.ALBUM, ItemKind.SINGLE, ItemKind.EP, ItemKind.PLAYLIST -> {
+                if (!item.browseId.isNullOrBlank()) collectionSeed = item
+                else showMessage("Album and playlist pages are coming in the next phase.")
+            }
+            else -> showMessage("Album and playlist pages are coming in the next phase.")
+        }
+    }
+
+    /**
+     * Play from a detail page (artist/album/category/playlist) and open the full player over it.
+     */
+    fun playAndOpen(items: List<SongItem>, index: Int) {
+        val tapped = items.getOrNull(index)
+        if (tapped?.isPlayable == true) {
+            connection.playItems(items, index)
+            showPlayer = true
+        }
+    }
+
+    val nonPlayableMessage = "Album and playlist pages are coming in the next phase."
+
+    /**
+     * Plays a song tapped in search: remembers it, closes (and clears) search and opens the full player.
+     * Picking music is a navigation step - the stale search shouldn't sit in the back stack (artist taps
+     * keep it, since you may want to keep browsing after going back).
+     */
+    fun playFromSearch(items: List<SongItem>, index: Int) {
+        val tapped = items.getOrNull(index)
+        if (tapped?.isPlayable != true) {
+            showMessage(nonPlayableMessage)
+            return
+        }
+        playItems(items, index)
+        searchViewModel.recordPlayed(tapped)
+        keyboardController?.hide()
+        focusManager.clearFocus()
+        closeSearch()
+        showPlayer = true
+    }
+
+    /**
+     * Switch tab and dismiss every detail overlay stacked above it.
+     */
+    fun selectTab(target: Tab) {
+        tab = target
+        showSettings = false
+        searchOpen = false
+        searchExpanded = false
+        artistStack = emptyList()
+        categorySeed = null
+        collectionSeed = null
+        playlistId = null
+        libraryPage = LibraryPage.MAIN
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        Scaffold(
+            topBar = {
+                // Detail pages (artist, album, category, playlist) and Settings bring their own top bars; the app
+                // header only shows on the tabs.
+                if (!showSettings && artistSeed == null && collectionSeed == null &&
+                    categorySeed == null && playlistId == null && libraryPage == LibraryPage.MAIN
+                ) {
+                    Column {
+                        AppHeader(
+                            title = when (tab) {
+                                Tab.HOME -> "Home"
+                                Tab.LIBRARY -> "Library"
+                            },
+                            viewModel = searchViewModel,
+                            searchOpen = searchOpen,
+                            onOpenSearch = { searchOpen = true },
+                            onOpenSettings = { showSettings = true },
+                            onStartIdentify = { startIdentify() },
+                            onSubmitExpand = { searchExpanded = true },
+                        )
+                        // Slim offline bar directly under the header (animated in/out).
+                        AnimatedVisibility(
+                            visible = !connectivity.isOnline,
+                            enter = fadeIn(tween(200)) + expandVertically(tween(250), expandFrom = Alignment.Top),
+                            exit = fadeOut(tween(180)) + shrinkVertically(tween(220), shrinkTowards = Alignment.Top),
+                        ) {
+                            Box(
+                                modifier = Modifier.fillMaxWidth().height(22.dp)
+                                    .background(MaterialTheme.colorScheme.errorContainer),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = "You're offline",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            bottomBar = {
+                if (!searchExpanded) {
+                    Column {
+                        // The mini-player is hoisted to the root Box (below) so it stays visible on detail overlays too; the
+                        // tab bar remains here so Scaffold padding stays correct on tabs.
+                        NavigationBar {
+                            NavigationBarItem(
+                                selected = tab == Tab.HOME && !showSettings,
+                                onClick = { selectTab(Tab.HOME) },
+                                icon = { Icon(Icons.Rounded.Home, contentDescription = "Home") },
+                                label = { Text("Home") },
+                            )
+                            NavigationBarItem(
+                                selected = tab == Tab.LIBRARY && !showSettings,
+                                onClick = { selectTab(Tab.LIBRARY) },
+                                icon = { Icon(imageVector = LibraryIcon, contentDescription = "Library") },
+                                label = { Text("Library") },
+                            )
+                        }
+                    }
+                }
+            },
+        ) { padding ->
+            // ConsumeWindowInsets: the Scaffold padding already accounts for the system bars, so a detail
+            // overlay's own screenInsets() adds nothing here instead of doubling the status-bar gap. Screens shown
+            // outside the Scaffold (player, sheets) still get their insets normally.
+            Box(
+                modifier = Modifier
+                    .padding(padding)
+                    .consumeWindowInsets(padding)
+                    .fillMaxSize()
+            ) {
+                // Base layer: tabs (always composed underneath overlays, preserving scroll/state).
+                AnimatedContent(
+                    targetState = tab,
+                    transitionSpec = {
+                        (fadeIn(tween(250)) + slideInHorizontally(tween(250)) { it / 12 })
+                            .togetherWith(fadeOut(tween(200)) + slideOutHorizontally(tween(200)) { -it / 12 })
+                    },
+                    label = "tabTransition",
+                ) { selectedTab ->
+                    when (selectedTab) {
+                        Tab.HOME -> HomeScreen(
+                            viewModel = homeViewModel,
+                            onPlayItems = ::playItems,
+                            onPlayNext = { song ->
+                                connection.playNext(song)
+                                showMessage("Will play next: ${song.title}")
+                            },
+                            onAddToQueue = { song ->
+                                connection.addToQueue(song)
+                                showMessage("Added to queue: ${song.title}")
+                            },
+                            onNonPlayable = { showMessage(nonPlayableMessage) },
+                            onAddToPlaylist = { pendingAddSong = it },
+                            onOpenCategory = { categorySeed = it },
+                            onOpenArtist = { openArtist(it) },
+                            onOpenPlaylist = { playlistId = it },
+                            onOpenLibrary = {
+                                tab = Tab.LIBRARY; showSettings = false
+                                searchOpen = false; searchExpanded = false
+                            },
+                        )
+                        Tab.LIBRARY -> LibraryScreen(
+                            viewModel = libraryViewModel,
+                            onPlayItems = ::playItems,
+                            onPlayNext = { song ->
+                                connection.playNext(song)
+                                showMessage("Will play next: ${song.title}")
+                            },
+                            onAddToQueue = { song ->
+                                connection.addToQueue(song)
+                                showMessage("Added to queue: ${song.title}")
+                            },
+                            onGoSearch = { searchOpen = true; searchExpanded = false },
+                            onOpenPage = { libraryPage = it },
+                            onOpenPlaylist = { playlistId = it },
+                            onAddToPlaylist = { pendingAddSong = it },
+                            onShowMessage = { showMessage(it) },
+                        )
+                    }
+                }
+
+                // Settings overlay: slides in from the right over the tabs.
+                AnimatedVisibility(
+                    visible = showSettings,
+                    enter = fadeIn(tween(220)) + slideInHorizontally(tween(300)) { it / 3 },
+                    exit = fadeOut(tween(180)) + slideOutHorizontally(tween(260)) { it / 3 },
+                ) {
+                    Box(
+                        modifier = Modifier.fillMaxSize()
+                            .blockTouchesBehind()
+                            .background(MaterialTheme.colorScheme.background)
+                    ) {
+                        SettingsScreen(container = container, onBack = { showSettings = false })
+                    }
+                }
+
+                // Inline search overlay: current tab stays underneath; panel drops from the header. Compact height
+                // wraps the content; expanded fills the content area.
+                AnimatedVisibility(
+                    visible = searchOpen && !showSettings,
+                    enter = fadeIn(tween(200)) + expandVertically(tween(300), expandFrom = Alignment.Top),
+                    exit = fadeOut(tween(180)) + shrinkVertically(tween(250), shrinkTowards = Alignment.Top),
+                ) {
+                    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                        if (!searchExpanded) {
+                            Box(
+                                modifier = Modifier.fillMaxSize()
+                                    .background(Color.Black.copy(alpha = 0.35f))
+                                    .clickable { closeSearch() }
+                            )
+                        }
+                        val searchState = searchViewModel.state
+                        val compactRows = when {
+                            searchState.query.isNotBlank() -> searchState.liveResults.size.coerceAtMost(6).coerceAtLeast(1)
+                            searchState.previousSongs.isNotEmpty() -> searchState.previousSongs.size.coerceAtMost(5)
+                            else -> 1
+                        }
+                        // Extra height only when the "Show more" button is actually rendered (live results, non-blank query) -
+                        // otherwise the panel kept a 48dp empty coloured strip at the bottom.
+                        val showMoreVisible = searchState.query.isNotBlank() &&
+                            searchState.liveResults.isNotEmpty()
+                        // Rows are 48dp tall (44dp art + 2dp vertical padding each side).
+                        val compactHeight = (16 + compactRows * 48 + if (showMoreVisible) 48 else 0).dp
+                            .coerceAtMost(maxHeight * 0.8f)
+                        val animatedHeight by animateDpAsState(
+                            targetValue = if (searchExpanded) maxHeight else compactHeight,
+                            animationSpec = tween(durationMillis = 300),
+                            label = "searchPanelSize",
+                        )
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .fillMaxWidth()
+                                .height(animatedHeight)
+                                .blockTouchesBehind()
+                                .background(
+                                    MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp),
+                                )
+                        ) {
+                            SearchOverlay(
+                                viewModel = searchViewModel,
+                                expanded = searchExpanded,
+                                onPlayItems = ::playFromSearch,
+                                onPlayNext = { song ->
+                                    connection.playNext(song)
+                                    showMessage("Will play next: ${song.title}")
+                                },
+                                onAddToQueue = { song ->
+                                    connection.addToQueue(song)
+                                    showMessage("Added to queue: ${song.title}")
+                                },
+                                onNonPlayable = { item -> handleCatalogueTap(item) },
+                                onAddToPlaylist = { pendingAddSong = it },
+                                onShowMore = { searchExpanded = true },
+                                onCloseSearch = { closeSearch() },
+                                onCollapse = { searchExpanded = false },
+                            )
+                        }
+                    }
+                }
+
+                AnimatedVisibility(
+                    visible = artistSeed != null,
+                    enter = fadeIn(tween(220)) + slideInHorizontally(tween(300)) { it / 3 },
+                    exit = fadeOut(tween(180)) + slideOutHorizontally(tween(260)) { it / 3 },
+                ) {
+                    artistSeed?.let { seed ->
+                        ArtistScreen(
+                            container = container,
+                            seed = seed,
+                            onBack = { closeArtist() },
+                            onPlayItems = { items, index ->
+                                val tapped = items.getOrNull(index)
+                                if (tapped?.isPlayable == true) {
+                                    connection.playItems(items, index)
+                                    showPlayer = true
+                                }
+                            },
+                            onPlayNext = { song ->
+                                connection.playNext(song)
+                                showMessage("Will play next: ${song.title}")
+                            },
+                            onAddToQueue = { song ->
+                                connection.addToQueue(song)
+                                showMessage("Added to queue: ${song.title}")
+                            },
+                            onOpenArtist = { openArtist(it) },
+                            onOpenAlbum = { collectionSeed = it },
+                            onOpenPlaylist = { collectionSeed = it },
+                            onAddToPlaylist = { pendingAddSong = it },
+                            onShowMessage = { showMessage(it) },
+                        )
+                    }
+                }
+
+                // Library sub-pages (favorites, downloads, history, playlists): their own page with a back arrow,
+                // bottom nav still visible.
+                AnimatedVisibility(
+                    visible = libraryPage != LibraryPage.MAIN,
+                    enter = fadeIn(tween(220)) + slideInHorizontally(tween(300)) { it / 3 },
+                    exit = fadeOut(tween(180)) + slideOutHorizontally(tween(260)) { it / 3 },
+                ) {
+                    LibraryDetailPage(
+                        page = libraryPage,
+                        viewModel = libraryViewModel,
+                        onBack = { libraryPage = LibraryPage.MAIN },
+                        onGoSearch = { searchOpen = true; searchExpanded = false },
+                        onPlayItems = ::playItems,
+                        onPlayNext = { song ->
+                            connection.playNext(song)
+                            showMessage("Will play next: ${song.title}")
+                        },
+                        onAddToQueue = { song ->
+                            connection.addToQueue(song)
+                            showMessage("Added to queue: ${song.title}")
+                        },
+                        onOpenPlaylist = { playlistId = it },
+                        onAddToPlaylist = { pendingAddSong = it },
+                        onShowMessage = { showMessage(it) },
+                    )
+                }
+
+                // Every detail page lives inside the Scaffold content so the bottom nav stays visible (like the artist
+                // page); only the full player replaces it. Z-order here: artist < category < album < playlist.
+
+                AnimatedVisibility(
+                    visible = categorySeed != null,
+                    modifier = Modifier.blockTouchesBehind(),
+                    enter = fadeIn(tween(220)) + slideInHorizontally(tween(300)) { it / 3 },
+                    exit = fadeOut(tween(180)) + slideOutHorizontally(tween(260)) { it / 3 },
+                ) {
+                    categorySeed?.let { seed ->
+                        CategoryScreen(
+                            container = container,
+                            seed = seed,
+                            onBack = { categorySeed = null },
+                            onPlayItems = ::playAndOpen,
+                            onPlayNext = { song ->
+                                connection.playNext(song)
+                                showMessage("Will play next: ${song.title}")
+                            },
+                            onAddToQueue = { song ->
+                                connection.addToQueue(song)
+                                showMessage("Added to queue: ${song.title}")
+                            },
+                            onOpenCollection = { collectionSeed = it },
+                            onOpenArtist = { categorySeed = null; openArtist(it) },
+                        )
+                    }
+                }
+
+                AnimatedVisibility(
+                    visible = collectionSeed != null,
+                    modifier = Modifier.blockTouchesBehind(),
+                    enter = fadeIn(tween(220)) + slideInHorizontally(tween(300)) { it / 3 },
+                    exit = fadeOut(tween(180)) + slideOutHorizontally(tween(260)) { it / 3 },
+                ) {
+                    collectionSeed?.let { seed ->
+                        AlbumScreen(
+                            container = container,
+                            seed = seed,
+                            onBack = { collectionSeed = null },
+                            onPlayItems = ::playAndOpen,
+                            onPlayShuffled = { items ->
+                                connection.playItems(items, 0, startShuffled = true)
+                                showPlayer = true
+                            },
+                            onPlayNext = { song ->
+                                connection.playNext(song)
+                                showMessage("Will play next: ${song.title}")
+                            },
+                            onAddToQueue = { song ->
+                                connection.addToQueue(song)
+                                showMessage("Added to queue: ${song.title}")
+                            },
+                            onAddToPlaylist = { pendingAddSong = it },
+                            onOpenArtist = { collectionSeed = null; openArtist(it) },
+                            onOpenAlbum = { collectionSeed = it },
+                            onShowMessage = { showMessage(it) },
+                        )
+                    }
+                }
+
+                AnimatedVisibility(
+                    visible = playlistId != null,
+                    modifier = Modifier.blockTouchesBehind(),
+                    enter = fadeIn(tween(220)) + slideInHorizontally(tween(300)) { it / 3 },
+                    exit = fadeOut(tween(180)) + slideOutHorizontally(tween(260)) { it / 3 },
+                ) {
+                    playlistId?.let { id ->
+                        PlaylistDetailScreen(
+                            container = container,
+                            playlistId = id,
+                            onBack = { playlistId = null },
+                            onPlayItems = ::playAndOpen,
+                            onPlayShuffled = { items ->
+                                connection.playItems(items, 0, startShuffled = true)
+                                showPlayer = true
+                            },
+                            onDeleted = { playlistId = null },
+                            onFindSongs = {
+                                playlistId = null
+                                searchOpen = true
+                                searchExpanded = false
+                            },
+                            onShowMessage = { showMessage(it) },
+                        )
+                    }
+                }
+            }
+        }
+
+        pendingAddSong?.let { song ->
+            AddToPlaylistDialog(
+                container = container,
+                song = song,
+                onDismiss = { pendingAddSong = null },
+                onAdded = { showMessage(it) },
+            )
+        }
+
+        // Persistent mini-player hoisted above the Scaffold so playback control never disappears while
+        // browsing. The bottom nav is visible on every page (only the full player replaces it), so the
+        // mini-player always sits right above it (80dp).
+        AnimatedVisibility(
+            visible = connection.hasQueue && !showPlayer && !searchExpanded,
+            modifier = Modifier.align(Alignment.BottomCenter)
+                .padding(bottom = 80.dp)
+                .navigationBarsPadding(),
+            enter = fadeIn(tween(250)) + slideInVertically(tween(300)) { it },
+            exit = fadeOut(tween(200)) + slideOutVertically(tween(250)) { it },
+        ) {
+            PlayerBar(
+                connection = connection,
+                onBarClick = { showPlayer = true },
+                isLiked = connection.currentSongId
+                    ?.let { it in libraryViewModel.state.likedIds } ?: false,
+                onToggleLike = {
+                    val item = connection.queueItems.getOrNull(connection.currentIndex)
+                    if (item != null) {
+                        val wasLiked = item.id in libraryViewModel.state.likedIds
+                        libraryViewModel.toggleLike(item)
+                        showMessage(
+                            if (wasLiked) "Removed ${item.title} from Liked"
+                            else "Liked ${item.title}"
+                        )
+                    }
+                },
+            )
+        }
+
+        // Full player overlay: slides up over everything (including the artist page), slides back down on
+        // close/back to whatever was underneath.
+        AnimatedVisibility(
+            visible = showPlayer && connection.hasQueue,
+            enter = fadeIn(tween(260)) + slideInVertically(tween(360)) { it / 2 },
+            exit = fadeOut(tween(200)) + slideOutVertically(tween(300)) { it / 2 },
+        ) {
+            NowPlayingScreen(
+                connection = connection,
+                lyricsRepository = container.lyrics,
+                onClose = { showPlayer = false },
+                isLiked = connection.currentSongId?.let { it in libraryViewModel.state.likedIds } ?: false,
+                onToggleLike = {
+                    val item = connection.queueItems.getOrNull(connection.currentIndex)
+                    if (item != null) {
+                        val wasLiked = item.id in libraryViewModel.state.likedIds
+                        libraryViewModel.toggleLike(item)
+                        showMessage(
+                            if (wasLiked) "Removed ${item.title} from Liked"
+                            else "Liked ${item.title}"
+                        )
+                    }
+                },
+                onAddToPlaylist = {
+                    connection.queueItems.getOrNull(connection.currentIndex)
+                        ?.let { pendingAddSong = it }
+                },
+                isDownloaded = connection.currentSongId
+                    ?.let { it in libraryViewModel.state.downloadedIds } ?: false,
+                isDownloading = connection.currentSongId
+                    ?.let { it in downloadingIds } ?: false,
+                onToggleDownload = {
+                    val item = connection.queueItems.getOrNull(connection.currentIndex)
+                    if (item != null) {
+                        if (item.id in libraryViewModel.state.downloadedIds) {
+                            container.downloader.remove(item.id)
+                        } else {
+                            container.downloader.download(item)
+                        }
+                    }
+                },
+                onOpenArtist = {
+                    showPlayer = false
+                    openArtist(it)
+                },
+                onShowMessage = { showMessage(it) },
+            )
+        }
+
+        // Bottom floater: transient messages (connectivity changes, playback errors, confirmations).
+        AnimatedVisibility(
+            visible = floaterMessage != null,
+            modifier = Modifier.align(Alignment.BottomCenter),
+            enter = fadeIn(tween(220)) + slideInVertically(tween(300)) { it },
+            exit = fadeOut(tween(180)) + slideOutVertically(tween(250)) { it },
+        ) {
+
+            val bottomPadding = when {
+                showPlayer -> 170.dp
+                connection.hasQueue -> 184.dp
+                else -> 96.dp
+            }
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = if (floaterIsError) MaterialTheme.colorScheme.errorContainer
+                else MaterialTheme.colorScheme.primaryContainer,
+                contentColor = if (floaterIsError) MaterialTheme.colorScheme.onErrorContainer
+                else MaterialTheme.colorScheme.onPrimaryContainer,
+                shadowElevation = 6.dp,
+                modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = bottomPadding),
+            ) {
+                Text(
+                    text = floaterMessage.orEmpty(),
+                    style = MaterialTheme.typography.labelLarge,
+                    maxLines = 2,
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 11.dp),
+                )
+            }
+        }
+
+        if (showIdentify) {
+            ListeningOverlay(
+                onClose = { showIdentify = false },
+                onIdentified = { query ->
+                    showIdentify = false
+                    searchOpen = true
+                    searchExpanded = true
+                    searchViewModel.onQueryChange(query)
+                    searchViewModel.submit(query)
+                },
+            )
+        }
+
+        // Brand splash: the capsule keeps opening until the media controller connects, then the same seam
+        // slices the splash away (DozeSplash owns the exit). Min 900ms so it never flashes, max 6s so a broken
+        // service can't block the UI.
+        var splashMinElapsed by remember { mutableStateOf(false) }
+        var splashTimedOut by remember { mutableStateOf(false) }
+        // Count from the first drawn frame (cold starts compose ~1s before drawing).
+        LaunchedEffect(Unit) { withFrameNanos { }; delay(900); splashMinElapsed = true }
+        LaunchedEffect(Unit) { withFrameNanos { }; delay(6_000); splashTimedOut = true }
+        val splashVisible = !splashTimedOut && (!splashMinElapsed || connection.controller == null)
+        DozeSplash(visible = splashVisible, modifier = Modifier.fillMaxSize())
+    }
+}
+
+/**
+ * Persistent app header: big tab title ("Home"/"Library") left, then Settings and Search on the right.
+ * Open: search expands horizontally into a borderless pill input in the same row, with Cancel; the
+ * title animates out.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AppHeader(
+    title: String,
+    viewModel: SearchViewModel,
+    searchOpen: Boolean,
+    onOpenSearch: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onStartIdentify: () -> Unit,
+    onSubmitExpand: () -> Unit,
+) {
+    val focusRequester = remember { FocusRequester() }
+    LaunchedEffect(searchOpen) {
+        if (searchOpen) focusRequester.requestFocus()
+    }
+    AnimatedContent(
+        targetState = searchOpen,
+        // StatusBarsPadding only: this header is at the TOP of the screen.
+        modifier = Modifier.statusBarsPadding(),
+        transitionSpec = {
+            (fadeIn(tween(220)) + expandHorizontally(tween(320, easing = FastOutSlowInEasing)) { it })
+                .togetherWith(fadeOut(tween(150)) + shrinkHorizontally(tween(250)) { it })
+        },
+        label = "headerSearchExpansion",
+    ) { open ->
+        if (!open) {
+            Row(
+                modifier = Modifier.fillMaxWidth()
+                    .padding(start = 20.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.headlineLarge,
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                IconButton(onClick = onOpenSettings) {
+                    Icon(Icons.Rounded.Settings, contentDescription = "Settings")
+                }
+                IconButton(onClick = onOpenSearch) {
+                    Icon(Icons.Rounded.Search, contentDescription = "Search")
+                }
+            }
+        } else {
+            Row(
+
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextField(
+                    value = viewModel.state.query,
+                    onValueChange = viewModel::onQueryChange,
+                    placeholder = { Text("Search") },
+                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                    trailingIcon = {
+                        if (viewModel.state.query.isNotEmpty()) {
+                            IconButton(onClick = { viewModel.clearQuery() }) {
+                                Icon(Icons.Filled.Clear, contentDescription = "Clear text")
+                            }
+                        } else {
+
+                            IconButton(onClick = onStartIdentify) {
+                                Icon(MicIcon, contentDescription = "Identify song")
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(50),
+                    colors = TextFieldDefaults.colors(
+                        // Same container as the search panel below (surfaceContainerHigh): the default lighter field colour
+                        // read as a separate block.
+                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        focusedIndicatorColor = Color.Transparent,
+                        unfocusedIndicatorColor = Color.Transparent,
+                        disabledIndicatorColor = Color.Transparent,
+                    ),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = {
+                        viewModel.submit()
+                        onSubmitExpand()
+                    }),
+                    modifier = Modifier.weight(1f).focusRequester(focusRequester),
+                )
+            }
+        }
+    }
+}

@@ -1,0 +1,13 @@
+*.iml
+.gradle/
+.kotlin/
+.idea/
+build/
+app/build/
+innertube/build/
+local.properties
+signing/
+dist/
+captures/
+.externalNativeBuild/
+.cxx/
