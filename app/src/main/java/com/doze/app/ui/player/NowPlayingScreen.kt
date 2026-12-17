@@ -194,7 +194,9 @@ fun NowPlayingScreen(
                 .padding(horizontal = 20.dp, vertical = 12.dp)
         ) {
             PlayerTopBar(
-                title = connection.currentTitle,
+                // Context first (album/playlist/mix this queue came from). The song
+                // title already sits under the artwork, so never repeat it here.
+                title = connection.queueLabel ?: connection.currentArtist,
                 onClose = onClose,
                 onOpenQueue = { showQueue = true },
             )

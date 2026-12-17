@@ -36,6 +36,8 @@ class ResolvingDataSource(
     private var streamUrl: Uri? = null
     private var currentSongId: String? = null
     private var currentItag: Int = 0
+    /** Persona that served the current URL (diagnostics only, never logged with URLs). */
+    private var currentClientName: String? = null
     private var position: Long = 0 // absolute position of the next byte to read
 
     private var limit: Long = UNSET_LONG // absolute end (exclusive) of this open, or UNSET
@@ -45,6 +47,7 @@ class ResolvingDataSource(
         val uri = dataSpec.uri
         return if (uri.scheme == "http" || uri.scheme == "https") {
             currentSongId = null
+            currentClientName = null
             currentItag = uri.getQueryParameter("itag")?.toIntOrNull() ?: 0
             streamUrl = uri
             position = dataSpec.position
@@ -64,11 +67,17 @@ class ResolvingDataSource(
                 openLocal(dataSpec)
                 return if (limit == UNSET_LONG) UNSET_LONG else limit - dataSpec.position
             }
-            val format = resolver.resolveStreamBlocking(songId).format // throws IOException with reason
+            val resolved = resolver.resolveStreamBlocking(songId)
+            val format = resolved.format // throws IOException with reason
             currentItag = format.itag
+            currentClientName = resolved.clientName
             val url = format.url ?: throw IOException("No playable stream URL for this song.")
             streamUrl = Uri.parse(url)
             position = dataSpec.position
+            android.util.Log.i(
+                TAG,
+                "Open song=$songId persona=$currentClientName itag=$currentItag pos=${dataSpec.position}",
+            )
             val total = format.contentLength ?: UNSET_LONG
             limit = when {
                 dataSpec.length != UNSET_LONG -> dataSpec.position + dataSpec.length
@@ -154,9 +163,10 @@ class ResolvingDataSource(
     private fun openWindow(template: DataSpec): Boolean {
         if (limit != UNSET_LONG && position >= limit) return false
         var attempt = 0
+        var windowSize = WINDOW_SIZE
         while (true) {
             val endExclusive =
-                if (limit == UNSET_LONG) position + WINDOW_SIZE else minOf(limit, position + WINDOW_SIZE)
+                if (limit == UNSET_LONG) position + windowSize else minOf(limit, position + windowSize)
             val windowLength = endExclusive - position
             if (windowLength <= 0) return false
             closeQuietly()
@@ -184,21 +194,38 @@ class ResolvingDataSource(
                 val songId = currentSongId
                 // 403/410 mid-stream means this URL stopped serving at this offset
                 // (OTF-segmented hosts only serve the first segment over plain HTTP).
-                // Retry once with a freshly resolved URL, then give up: retrying the
-                // same capped host just stalls playback for seconds per window.
+                // Retry with a freshly resolved URL; after that, retry once more with a
+                // smaller window (some hosts cap the accepted range size). Never retry
+                // the same capped host indefinitely.
                 if ((e.responseCode == 403 || e.responseCode == 410) &&
                     attempt < MAX_WINDOW_ATTEMPTS - 1 && songId != null
                 ) {
                     attempt++
+                    android.util.Log.w(
+                        TAG,
+                        "HTTP ${e.responseCode} at pos=$position itag=$currentItag " +
+                            "persona=$currentClientName attempt=$attempt window=$windowSize",
+                    )
+                    if (attempt >= 2) windowSize = (windowSize / 4).coerceAtLeast(MIN_WINDOW_SIZE)
                     StreamResolver.evict(songId)
-                    val fresh = resolver.resolveStreamBlocking(songId).format
+                    val fresh = resolver.resolveStreamBlocking(songId)
                     // Never splice a different format into the open stream: switching
                     // codec/bitrate mid-song decodes as noise from here on.
-                    if (fresh.itag != currentItag) throw e
-                    streamUrl = Uri.parse(fresh.url ?: throw e)
-                    if (limit == UNSET_LONG) fresh.contentLength?.let { limit = it }
+                    if (fresh.format.itag != currentItag) throw e
+                    currentClientName = fresh.clientName
+                    android.util.Log.w(
+                        TAG,
+                        "Retrying with fresh URL persona=$currentClientName at pos=$position",
+                    )
+                    streamUrl = Uri.parse(fresh.format.url ?: throw e)
+                    if (limit == UNSET_LONG) fresh.format.contentLength?.let { limit = it }
                     continue
                 }
+                android.util.Log.w(
+                    TAG,
+                    "Giving up at pos=$position itag=$currentItag persona=$currentClientName " +
+                        "after $attempt retries",
+                )
                 recordBoundary(ok = false, pos = position)
                 throw e
             }
@@ -258,11 +285,15 @@ class ResolvingDataSource(
     }
 
     companion object {
+        private const val TAG = "ResolvingDataSource"
+
         /** 256KB windows are safely under the server's accepted finite-range size (PC-verified). */
         const val WINDOW_SIZE = 256 * 1024L
+        /** Smallest range window tried before giving up (hosts may cap accepted range size). */
+        const val MIN_WINDOW_SIZE = 32 * 1024L
         const val UNSET_LONG = -1L
-        /** Attempts per window before surfacing the error (plain, then one fresh resolve). */
-        const val MAX_WINDOW_ATTEMPTS = 2
+        /** Attempts per window before surfacing the error (plain, fresh resolve, smaller window). */
+        const val MAX_WINDOW_ATTEMPTS = 3
 
         /** Per "songId|itag" -> [lastOkStart, firstFailStart] boundary tracking. */
         private val boundaries = mutableMapOf<String, LongArray>()

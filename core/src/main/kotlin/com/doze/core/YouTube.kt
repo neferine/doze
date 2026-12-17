@@ -133,6 +133,7 @@ class YouTube(private val innerTube: InnerTube = InnerTube()) {
                 put("contentCheckOk", JsonPrimitive(true))
             }
             val result = parsePlayer(innerTube.post(client, "player", body, cookie = cookie))
+                .copy(clientName = client.clientName)
             if (result.isPlayable) return result
             last = result
         }

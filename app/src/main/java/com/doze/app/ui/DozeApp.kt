@@ -90,6 +90,8 @@ import com.doze.app.ui.search.ListeningOverlay
 import com.doze.app.ui.components.MicIcon
 import com.doze.app.ui.home.HomeScreen
 import com.doze.app.ui.home.HomeViewModel
+import com.doze.app.ui.home.MixCollection
+import com.doze.app.ui.home.MixDetailScreen
 import com.doze.app.ui.library.LibraryDetailPage
 import com.doze.app.ui.library.LibraryPage
 import com.doze.app.ui.library.LibraryScreen
@@ -254,6 +256,8 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
     var playlistId by rememberSaveable(stateSaver = PlaylistIdSaver) {
         mutableStateOf<Long?>(null)
     }
+    /** Locally assembled mix opened as a page (Your mix / Discover); null when closed. */
+    var mixCollection by remember { mutableStateOf<MixCollection?>(null) }
     /** Library sub-page (favorites/downloads/history/playlists); MAIN = the overview. */
     var libraryPage by rememberSaveable { mutableStateOf(LibraryPage.MAIN) }
     /** Song pending in the Add-to-playlist dialog (A2); null when closed. */
@@ -279,6 +283,7 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
      */
     fun checkForUpdates(manual: Boolean) {
         scope.launch {
+            if (!manual && !container.checkUpdatesAtLaunch()) return@launch
             if (!manual && !container.shouldCheckForUpdates()) return@launch
             val info = withContext(Dispatchers.IO) {
                 runCatching { UpdateChecker.check() }.getOrNull()
@@ -292,6 +297,11 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
         }
     }
     LaunchedEffect(Unit) { checkForUpdates(manual = false) }
+
+    // The queue's radio additions are ranked by local taste (automix only supplies candidates).
+    LaunchedEffect(Unit) {
+        connection.radioRanker = { items -> container.recommendations.rankRadio(items) }
+    }
 
     // Connectivity recovery and playback errors surface as a bottom floater.
     // Going offline relies on the persistent offline bar under the header only
@@ -319,19 +329,31 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
     }
     LaunchedEffect(floaterMessage) {
         if (floaterMessage != null) {
-            delay(3200)
+            delay(1500)
             floaterMessage = null
         }
     }
+
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
 
     fun closeSearch() {
         searchViewModel.clearQuery()
         searchOpen = false
         searchExpanded = false
+        keyboardController?.hide()
+        focusManager.clearFocus()
     }
 
-    val focusManager = LocalFocusManager.current
-    val keyboardController = LocalSoftwareKeyboardController.current
+    // Expanded results mean the user is done typing: drop the IME so the bottom
+    // nav and Back are usable again (hide() inside the IME action is unreliable).
+    LaunchedEffect(searchExpanded) {
+        if (searchExpanded) {
+            focusManager.clearFocus(force = true)
+            delay(120)
+            keyboardController?.hide()
+        }
+    }
 
     /** Pop one artist page: related-artist → previous artist; top artist → back to search/tab. */
     fun closeArtist() {
@@ -356,7 +378,7 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
             delay(10_000)
             if (connection.hasQueue) {
                 hadQueue = true
-                container.saveQueue(connection.queueItems, connection.currentIndex, connection.positionMs())
+                container.saveQueue(connection.queueItems, connection.currentIndex, connection.positionMs(), connection.queueLabel)
             } else if (hadQueue) {
                 hadQueue = false
                 container.clearSavedQueue()
@@ -364,7 +386,8 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
         }
     }
     BackHandler(
-        enabled = showSettings || showPlayer || playlistId != null || collectionSeed != null ||
+        enabled = showSettings || showPlayer || playlistId != null || mixCollection != null ||
+            collectionSeed != null ||
             categorySeed != null || artistStack.isNotEmpty() || searchOpen ||
             libraryPage != LibraryPage.MAIN
     ) {
@@ -372,11 +395,11 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
             showSettings -> showSettings = false
             showPlayer -> showPlayer = false
             playlistId != null -> playlistId = null
+            mixCollection != null -> mixCollection = null
             collectionSeed != null -> collectionSeed = null
             categorySeed != null -> categorySeed = null
             libraryPage != LibraryPage.MAIN -> libraryPage = LibraryPage.MAIN
             artistStack.isNotEmpty() -> closeArtist()
-            searchExpanded -> searchExpanded = false
             else -> closeSearch()
         }
     }
@@ -393,10 +416,10 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
         }
     }
 
-    fun playItems(items: List<SongItem>, index: Int) {
+    fun playItems(items: List<SongItem>, index: Int, label: String? = null) {
         val tapped = items.getOrNull(index)
         if (tapped?.isPlayable == true) {
-            connection.playItems(items, index)
+            connection.playItems(items, index, label = label)
         } else {
             showMessage("Album and playlist pages are coming in the next phase.")
         }
@@ -427,10 +450,10 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
     }
 
     /** Play from a detail page (artist/album/category/playlist) and open the full player over it. */
-    fun playAndOpen(items: List<SongItem>, index: Int) {
+    fun playAndOpen(items: List<SongItem>, index: Int, label: String? = null) {
         val tapped = items.getOrNull(index)
         if (tapped?.isPlayable == true) {
-            connection.playItems(items, index)
+            connection.playItems(items, index, label = label)
             showPlayer = true
         }
     }
@@ -448,7 +471,7 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
             showMessage(nonPlayableMessage)
             return
         }
-        playItems(items, index)
+        playItems(items, index, "Search results")
         searchViewModel.recordPlayed(tapped)
         keyboardController?.hide()
         focusManager.clearFocus()
@@ -466,6 +489,7 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
         categorySeed = null
         collectionSeed = null
         playlistId = null
+        mixCollection = null
         libraryPage = LibraryPage.MAIN
     }
 
@@ -476,7 +500,8 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
                 // Detail pages (artist, album, category, playlist) and Settings bring
                 // their own top bars; the app header only shows on the tabs.
                 if (!showSettings && artistSeed == null && collectionSeed == null &&
-                    categorySeed == null && playlistId == null && libraryPage == LibraryPage.MAIN
+                    categorySeed == null && playlistId == null && mixCollection == null &&
+                    libraryPage == LibraryPage.MAIN
                 ) {
                     Column {
                         AppHeader(
@@ -513,25 +538,25 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
                 }
             },
             bottomBar = {
-                if (!searchExpanded) {
-                    Column {
-                        // QA-08: the mini-player is hoisted to the root Box (below)
-                        // so it stays visible on detail overlays too; the tab bar
-                        // remains here so Scaffold padding stays correct on tabs.
-                        NavigationBar {
-                            NavigationBarItem(
-                                selected = tab == Tab.HOME && !showSettings,
-                                onClick = { selectTab(Tab.HOME) },
-                                icon = { Icon(Icons.Rounded.Home, contentDescription = "Home") },
-                                label = { Text("Home") },
-                            )
-                            NavigationBarItem(
-                                selected = tab == Tab.LIBRARY && !showSettings,
-                                onClick = { selectTab(Tab.LIBRARY) },
-                                icon = { Icon(imageVector = LibraryIcon, contentDescription = "Library") },
-                                label = { Text("Library") },
-                            )
-                        }
+                Column {
+                    // QA-08: the mini-player is hoisted to the root Box (below)
+                    // so it stays visible on detail overlays too; the tab bar
+                    // remains here so Scaffold padding stays correct on tabs.
+                    // Always visible (even with expanded search): tapping a tab
+                    // exits search via selectTab.
+                    NavigationBar {
+                        NavigationBarItem(
+                            selected = tab == Tab.HOME && !showSettings,
+                            onClick = { selectTab(Tab.HOME) },
+                            icon = { Icon(Icons.Rounded.Home, contentDescription = "Home") },
+                            label = { Text("Home") },
+                        )
+                        NavigationBarItem(
+                            selected = tab == Tab.LIBRARY && !showSettings,
+                            onClick = { selectTab(Tab.LIBRARY) },
+                            icon = { Icon(imageVector = LibraryIcon, contentDescription = "Library") },
+                            label = { Text("Library") },
+                        )
                     }
                 }
             },
@@ -558,17 +583,10 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
                     when (selectedTab) {
                         Tab.HOME -> HomeScreen(
                             viewModel = homeViewModel,
-                            onPlayItems = ::playItems,
-                            onPlayNext = { song ->
-                                connection.playNext(song)
-                                showMessage("Will play next: ${song.title}")
-                            },
-                            onAddToQueue = { song ->
-                                connection.addToQueue(song)
-                                showMessage("Added to queue: ${song.title}")
-                            },
+                            onPlayItems = { items, index, label -> playItems(items, index, label) },
                             onNonPlayable = { showMessage(nonPlayableMessage) },
-                            onAddToPlaylist = { pendingAddSong = it },
+                            onPlayAndOpen = { items, index, label -> playAndOpen(items, index, label) },
+                            onOpenMix = { mixCollection = it },
                             onOpenCategory = { categorySeed = it },
                             onOpenArtist = { openArtist(it) },
                             onOpenPlaylist = { playlistId = it },
@@ -579,19 +597,12 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
                         )
                         Tab.LIBRARY -> LibraryScreen(
                             viewModel = libraryViewModel,
-                            onPlayItems = ::playItems,
-                            onPlayNext = { song ->
-                                connection.playNext(song)
-                                showMessage("Will play next: ${song.title}")
-                            },
-                            onAddToQueue = { song ->
-                                connection.addToQueue(song)
-                                showMessage("Added to queue: ${song.title}")
-                            },
+                            onPlayItems = { items, index -> playItems(items, index, "Library") },
                             onGoSearch = { searchOpen = true; searchExpanded = false },
                             onOpenPage = { libraryPage = it },
                             onOpenPlaylist = { playlistId = it },
-                            onAddToPlaylist = { pendingAddSong = it },
+                            onOpenAlbum = { collectionSeed = it },
+                            onOpenArtist = { openArtist(it) },
                             onShowMessage = { showMessage(it) },
                         )
                     }
@@ -703,7 +714,7 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
                             onPlayItems = { items, index ->
                                 val tapped = items.getOrNull(index)
                                 if (tapped?.isPlayable == true) {
-                                    connection.playItems(items, index)
+                                    connection.playItems(items, index, label = seed.title)
                                     showPlayer = true
                                 }
                             },
@@ -736,7 +747,7 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
                         viewModel = libraryViewModel,
                         onBack = { libraryPage = LibraryPage.MAIN },
                         onGoSearch = { searchOpen = true; searchExpanded = false },
-                        onPlayItems = ::playItems,
+                        onPlayItems = { items, index -> playItems(items, index, "Library") },
                         onPlayNext = { song ->
                             connection.playNext(song)
                             showMessage("Will play next: ${song.title}")
@@ -768,7 +779,7 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
                             container = container,
                             seed = seed,
                             onBack = { categorySeed = null },
-                            onPlayItems = ::playAndOpen,
+                            onPlayItems = { items, index -> playAndOpen(items, index, seed.title) },
                             onPlayNext = { song ->
                                 connection.playNext(song)
                                 showMessage("Will play next: ${song.title}")
@@ -795,9 +806,9 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
                             container = container,
                             seed = seed,
                             onBack = { collectionSeed = null },
-                            onPlayItems = ::playAndOpen,
+                            onPlayItems = { items, index -> playAndOpen(items, index, seed.title) },
                             onPlayShuffled = { items ->
-                                connection.playItems(items, 0, startShuffled = true)
+                                connection.playItems(items, 0, startShuffled = true, label = seed.title)
                                 showPlayer = true
                             },
                             onPlayNext = { song ->
@@ -828,9 +839,20 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
                             container = container,
                             playlistId = id,
                             onBack = { playlistId = null },
-                            onPlayItems = ::playAndOpen,
+                            onPlayItems = { items, index ->
+                                playAndOpen(
+                                    items,
+                                    index,
+                                    libraryViewModel.state.playlists.firstOrNull { it.id == id }?.name,
+                                )
+                            },
                             onPlayShuffled = { items ->
-                                connection.playItems(items, 0, startShuffled = true)
+                                connection.playItems(
+                                    items,
+                                    0,
+                                    startShuffled = true,
+                                    label = libraryViewModel.state.playlists.firstOrNull { it.id == id }?.name,
+                                )
                                 showPlayer = true
                             },
                             onDeleted = { playlistId = null },
@@ -840,6 +862,44 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
                                 searchExpanded = false
                             },
                             onShowMessage = { showMessage(it) },
+                        )
+                    }
+                }
+
+                // Locally assembled mix page (Your mix / Discover): above playlists, below the player.
+                AnimatedVisibility(
+                    visible = mixCollection != null,
+                    modifier = Modifier.blockTouchesBehind(),
+                    enter = fadeIn(tween(220)) + slideInHorizontally(tween(300)) { it / 3 },
+                    exit = fadeOut(tween(180)) + slideOutHorizontally(tween(260)) { it / 3 },
+                ) {
+                    mixCollection?.let { mix ->
+                        MixDetailScreen(
+                            collection = mix,
+                            onBack = { mixCollection = null },
+                            onPlayItems = { items, index -> playAndOpen(items, index, mix.title) },
+                            onPlayShuffled = { items ->
+                                connection.playItems(items, 0, startShuffled = true, label = mix.title)
+                                showPlayer = true
+                            },
+                            onPlayNext = { song ->
+                                connection.playNext(song)
+                                showMessage("Will play next: ${song.title}")
+                            },
+                            onAddToQueue = { song ->
+                                connection.addToQueue(song)
+                                showMessage("Added to queue: ${song.title}")
+                            },
+                            onAddToPlaylist = { pendingAddSong = it },
+                            likedIds = libraryViewModel.state.likedIds,
+                            onToggleLike = { song ->
+                                val wasLiked = song.id in libraryViewModel.state.likedIds
+                                libraryViewModel.toggleLike(song)
+                                showMessage(
+                                    if (wasLiked) "Removed ${song.title} from Liked"
+                                    else "Liked ${song.title}"
+                                )
+                            },
                         )
                     }
                 }
@@ -1020,6 +1080,8 @@ private fun AppHeader(
     onSubmitExpand: () -> Unit,
 ) {
     val focusRequester = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     LaunchedEffect(searchOpen) {
         if (searchOpen) focusRequester.requestFocus()
     }
@@ -1093,6 +1155,9 @@ private fun AppHeader(
                     keyboardActions = KeyboardActions(onSearch = {
                         viewModel.submit()
                         onSubmitExpand()
+                        // Drop focus so the IME does not swallow the first Back press.
+                        keyboardController?.hide()
+                        focusManager.clearFocus(force = true)
                     }),
                     modifier = Modifier.weight(1f).focusRequester(focusRequester),
                 )

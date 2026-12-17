@@ -54,6 +54,9 @@ class PlayerConnection {
     /** Plain-English playback error for the UI, or null when healthy. Play retries after an error. */
     var playbackError by mutableStateOf<String?>(null)
         private set
+    /** Where this queue came from ("Your mix", a playlist/album name, "For you"...). */
+    var queueLabel by mutableStateOf<String?>(null)
+        private set
 
     private var controllerFuture: ListenableFuture<MediaController>? = null
 
@@ -92,6 +95,12 @@ class PlayerConnection {
     private var radioFetchedFor: String? = null
 
     /**
+     * Optional taste re-ranker for radio additions, set by the UI layer (which owns the
+     * container). When absent, YouTube's automix order is used unchanged.
+     */
+    var radioRanker: (suspend (List<SongItem>) -> List<SongItem>)? = null
+
+    /**
      * Radio / autoplay: when the queue nears its end, append the automix queue for the
      * current song so music never stops. Deduped against everything already queued.
      */
@@ -109,7 +118,11 @@ class PlayerConnection {
                 val queued = (0 until live.mediaItemCount)
                     .mapNotNull { live.getMediaItemAt(it).mediaId }
                     .toMutableSet()
-                val additions = radio.items
+                // Doze ranks the automix pool by local taste; automix only supplies candidates.
+                val ordered = radioRanker
+                    ?.let { ranker -> runCatching { ranker(radio.items) }.getOrDefault(radio.items) }
+                    ?: radio.items
+                val additions = ordered
                     .filter { it.isPlayable && queued.add(it.id) }
                     .take(RADIO_BATCH)
                 if (additions.isNotEmpty()) {
@@ -335,13 +348,19 @@ class PlayerConnection {
      * [startShuffled] is set by a dedicated Shuffle action. QA-30: logged with
      * caller stack so any spontaneous playback can be traced.
      */
-    fun playItems(items: List<SongItem>, startIndex: Int, startShuffled: Boolean = false) {
+    fun playItems(
+        items: List<SongItem>,
+        startIndex: Int,
+        startShuffled: Boolean = false,
+        label: String? = null,
+    ) {
         val c = controller ?: return
         android.util.Log.i(
             "PlayerConnection",
-            "playItems count=${items.size} start=$startIndex shuffled=$startShuffled from=" +
+            "playItems count=${items.size} start=$startIndex shuffled=$startShuffled label=$label from=" +
                 Throwable().stackTrace.drop(1).take(4).joinToString(" <- ") { "${it.className.substringAfterLast('.')}.${it.methodName}" },
         )
+        queueLabel = label
         playbackError = null
         errorRetriedForCurrentItem = false
         consecutiveErrorSkips = 0
@@ -367,6 +386,7 @@ class PlayerConnection {
         if (c.mediaItemCount > 0) return
         val playable = saved.songs.filter { it.isPlayable }
         if (playable.isEmpty()) return
+        queueLabel = saved.label
         val index = saved.index.coerceIn(0, playable.size - 1)
         val position = saved.positionMs.coerceAtLeast(0L)
         c.setMediaItems(playable.map { it.toMediaItem() }, index, position)

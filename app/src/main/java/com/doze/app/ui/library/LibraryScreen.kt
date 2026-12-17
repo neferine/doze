@@ -54,36 +54,35 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.doze.app.ui.components.ArtworkImage
 import com.doze.app.ui.components.DownloadIcon
 import com.doze.app.ui.components.LoadingState
 import com.doze.app.ui.components.MusicNoteIcon
-import com.doze.app.ui.components.SongRow
+import com.doze.core.ItemKind
 import com.doze.core.SongItem
 import com.doze.core.highResArtworkUrl
 
 /**
- * Library, Deezer-style: one scrollable page - favorite tracks card, the last played
- * song, playlists (horizontal cards), import from other services, downloads and
- * listening history. The card/rows open their own pages ([LibraryPage]) like the
- * artist/album pages; this screen only keeps the overview.
+ * Library, Deezer-style: one scrollable page - favorite tracks card, playlists
+ * (horizontal cards), import from other services, downloads and listening history.
+ * The card/rows open their own pages ([LibraryPage]) like the artist/album pages;
+ * this screen only keeps the overview.
  */
 @Composable
 fun LibraryScreen(
     viewModel: LibraryViewModel,
     onPlayItems: (List<SongItem>, Int) -> Unit,
-    onPlayNext: (SongItem) -> Unit,
-    onAddToQueue: (SongItem) -> Unit,
     onGoSearch: () -> Unit,
     onOpenPage: (LibraryPage) -> Unit = {},
     onOpenPlaylist: (Long) -> Unit = {},
-    onAddToPlaylist: (SongItem) -> Unit = {},
+    onOpenAlbum: (SongItem) -> Unit = {},
+    onOpenArtist: (SongItem) -> Unit = {},
     onShowMessage: (String) -> Unit = {},
 ) {
     val state = viewModel.state
     var showCreate by remember { mutableStateOf(false) }
     var showImport by remember { mutableStateOf(false) }
 
-    val recent = state.historyItems.firstOrNull()
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
 
@@ -123,36 +122,12 @@ fun LibraryScreen(
             )
         }
 
-        // Recently played song (the row under "Add tracks" in the reference).
-        if (recent != null) {
-            item {
-                val history = state.historyItems
-                SongRow(
-                    item = recent,
-                    onClick = { onPlayItems(history, 0) },
-                    onPlayNext = { onPlayNext(recent) },
-                    onAddToQueue = { onAddToQueue(recent) },
-                    isLiked = recent.id in state.likedIds,
-                    onToggleLike = {
-                        val wasLiked = recent.id in state.likedIds
-                        viewModel.toggleLike(recent)
-                        onShowMessage(
-                            if (wasLiked) "Removed ${recent.title} from Liked"
-                            else "Liked ${recent.title}"
-                        )
-                    },
-                    onAddToPlaylist = { onAddToPlaylist(recent) },
-                )
-            }
-        }
-
         // Playlists: horizontal collage cards, chevron opens the full grid page.
         item {
             SectionRow(
                 title = "Playlists",
                 count = state.playlists.size,
                 onOpen = { onOpenPage(LibraryPage.PLAYLISTS) },
-                onAdd = { showCreate = true },
             )
         }
         item {
@@ -170,6 +145,109 @@ fun LibraryScreen(
                         modifier = Modifier.width(128.dp),
                         onClick = { onOpenPlaylist(playlist.id) },
                     )
+                }
+            }
+        }
+
+        // Saved albums: hearted from the artist/album pages, kept locally.
+        if (state.likedAlbums.isNotEmpty()) {
+            item {
+                Text(
+                    text = "Saved albums",
+                    style = MaterialTheme.typography.headlineSmall,
+                    modifier = Modifier.padding(top = 16.dp, bottom = 8.dp),
+                )
+            }
+            item {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    items(state.likedAlbums, key = { it.browseId }) { album ->
+                        Column(
+                            modifier = Modifier.width(128.dp).clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    onOpenAlbum(
+                                        SongItem(
+                                            id = "",
+                                            title = album.title,
+                                            subtitle = album.artistName.orEmpty(),
+                                            thumbnailUrl = album.thumbnailUrl,
+                                            browseId = album.browseId,
+                                            kind = ItemKind.ALBUM,
+                                        )
+                                    )
+                                },
+                        ) {
+                            ArtworkImage(album.thumbnailUrl, 128.dp)
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = album.title,
+                                style = MaterialTheme.typography.titleSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (!album.artistName.isNullOrBlank()) {
+                                Text(
+                                    text = album.artistName,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Followed artists: circular avatars, tap opens the artist page.
+        if (state.followedArtists.isNotEmpty()) {
+            item {
+                Text(
+                    text = "Artists you follow",
+                    style = MaterialTheme.typography.headlineSmall,
+                    modifier = Modifier.padding(top = 16.dp, bottom = 8.dp),
+                )
+            }
+            item {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    items(state.followedArtists, key = { it.browseId ?: it.title }) { artist ->
+                        Column(
+                            modifier = Modifier.width(96.dp).clickable { onOpenArtist(artist) },
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Box(
+                                modifier = Modifier.size(96.dp).clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                val url = artist.thumbnailUrl
+                                if (!url.isNullOrBlank()) {
+                                    AsyncImage(
+                                        model = ImageRequest.Builder(LocalContext.current)
+                                            .data(highResArtworkUrl(url) ?: url).crossfade(true).build(),
+                                        contentDescription = null,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                } else {
+                                    Icon(
+                                        MusicNoteIcon,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(36.dp),
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = artist.title,
+                                style = MaterialTheme.typography.titleSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -292,7 +370,6 @@ private fun SectionRow(
     title: String,
     count: Int,
     onOpen: () -> Unit,
-    onAdd: () -> Unit,
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -317,9 +394,6 @@ private fun SectionRow(
                 Icons.AutoMirrored.Filled.KeyboardArrowRight,
                 contentDescription = "Open playlists",
             )
-        }
-        IconButton(onClick = onAdd, modifier = Modifier.size(32.dp)) {
-            Icon(Icons.Filled.Add, contentDescription = "New playlist")
         }
     }
 }

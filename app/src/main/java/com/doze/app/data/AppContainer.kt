@@ -29,6 +29,11 @@ class AppContainer(private val appContext: Context) {
     val likeDao: LikeDao by lazy { database.likeDao() }
     val followDao: FollowDao by lazy { database.followDao() }
     val artistDao: ArtistDao by lazy { database.artistDao() }
+    val listeningSessionDao: ListeningSessionDao by lazy { database.listeningSessionDao() }
+    val recommendationImpressionDao: RecommendationImpressionDao by lazy {
+        database.recommendationImpressionDao()
+    }
+    val likedAlbumDao: LikedAlbumDao by lazy { database.likedAlbumDao() }
     val libraryRepository: LibraryRepository by lazy { LibraryRepository(database) }
     val youTube: YouTube by lazy { YouTube() }
 
@@ -88,6 +93,26 @@ class AppContainer(private val appContext: Context) {
     }
 
     private val audioQualityKey = stringPreferencesKey("audio_quality")
+
+    private val keepPlayingKey = booleanPreferencesKey("keep_playing_after_close")
+
+    /** Keep the music running when the app is swiped from Recents (Settings toggle). */
+    suspend fun keepPlayingAfterClose(): Boolean =
+        appContext.dataStore.data.first()[keepPlayingKey] ?: false
+
+    suspend fun setKeepPlayingAfterClose(value: Boolean) {
+        appContext.dataStore.edit { it[keepPlayingKey] = value }
+    }
+
+    private val checkUpdatesAtLaunchKey = booleanPreferencesKey("check_updates_at_launch")
+
+    /** Automatic update check on launch (Settings toggle); manual checks always work. */
+    suspend fun checkUpdatesAtLaunch(): Boolean =
+        appContext.dataStore.data.first()[checkUpdatesAtLaunchKey] ?: true
+
+    suspend fun setCheckUpdatesAtLaunch(value: Boolean) {
+        appContext.dataStore.edit { it[checkUpdatesAtLaunchKey] = value }
+    }
 
     private val onboardedKey = booleanPreferencesKey("onboarding_done")
 
@@ -161,8 +186,13 @@ class AppContainer(private val appContext: Context) {
     // The queue itself lives in the media session's timeline; this on-disk copy is only
     // read when the process died and a fresh service starts with an empty player.
 
-    /** Queue snapshot: songs in order, current index and playback position. */
-    data class SavedQueue(val songs: List<SongItem>, val index: Int, val positionMs: Long)
+    /** Queue snapshot: songs in order, current index, playback position and source label. */
+    data class SavedQueue(
+        val songs: List<SongItem>,
+        val index: Int,
+        val positionMs: Long,
+        val label: String? = null,
+    )
 
     private val queueKey = stringPreferencesKey("player_queue_json")
 
@@ -191,11 +221,17 @@ class AppContainer(private val appContext: Context) {
                 songs = songs,
                 index = root.optInt("index", 0),
                 positionMs = root.optLong("positionMs", 0L),
+                label = root.optString("label").ifBlank { null },
             ).takeIf { it.songs.isNotEmpty() }
         }.getOrNull()
     }
 
-    suspend fun saveQueue(songs: List<SongItem>, index: Int, positionMs: Long) {
+    suspend fun saveQueue(
+        songs: List<SongItem>,
+        index: Int,
+        positionMs: Long,
+        label: String? = null,
+    ) {
         if (songs.isEmpty()) {
             clearSavedQueue()
             return
@@ -216,6 +252,7 @@ class AppContainer(private val appContext: Context) {
         val root = JSONObject()
             .put("index", index)
             .put("positionMs", positionMs)
+            .put("label", label ?: "")
             .put("songs", array)
         appContext.dataStore.edit { it[queueKey] = root.toString() }
     }

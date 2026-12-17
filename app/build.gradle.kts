@@ -24,10 +24,10 @@ android {
         applicationId = "com.doze.app"
         minSdk = 26
         targetSdk = 35
-        // 1.3.0: search UI overhaul, seek bar rework, top-anchored messages,
-        // shuffle/repeat removed, in-app updates from GitHub Releases.
-        versionCode = 6
-        versionName = "1.3.0"
+        // 1.5.0: dense Home redesign - tile grid, Daily Mix rows, compact shelves,
+        // mood chips; one owner per song and artist across the page.
+        versionCode = 8
+        versionName = "1.5.0"
     }
 
     signingConfigs {

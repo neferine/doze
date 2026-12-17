@@ -1,5 +1,6 @@
 package com.doze.app.ui.components
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -306,8 +307,46 @@ fun BackButton(
     )
 }
 
-/** Artwork image with a plain placeholder box and crossfade. No emoji anywhere in UI text. */
+/**
+ * Sticky top bar for detail pages (artist-style): transparent with a back chip
+ * over the hero, turning solid with the page title once the content is scrolled.
+ * [trailing] hosts page actions (e.g. the playlist overflow) so they stay reachable.
+ */
 @Composable
+fun CollapsingTopBar(
+    title: String,
+    collapsed: Boolean,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+    trailing: (@Composable () -> Unit)? = null,
+) {
+    val barColor by animateColorAsState(
+        targetValue = if (collapsed) MaterialTheme.colorScheme.surface else Color.Transparent,
+        animationSpec = tween(250),
+        label = "collapsingTopBar",
+    )
+    Row(
+        modifier = modifier.fillMaxWidth().height(56.dp)
+            .background(barColor).padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        BackButton(onClick = onBack, onArtwork = !collapsed)
+        if (collapsed) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleLarge,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f).padding(start = 8.dp),
+            )
+        } else {
+            Spacer(Modifier.weight(1f))
+        }
+        trailing?.invoke()
+    }
+}
+
+/** Artwork image with a plain placeholder box and crossfade. No emoji anywhere in UI text. */@Composable
 fun ArtworkImage(url: String?, size: Dp, modifier: Modifier = Modifier) {
     val shape = RoundedCornerShape(16.dp)
     if (url.isNullOrBlank()) {

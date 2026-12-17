@@ -146,6 +146,67 @@ data class DownloadEntity(
     val downloadedAtMs: Long,
 )
 
+/**
+ * One listening session (>= 5 s), including skips and partial listens - the raw record the
+ * taste profile is computed from. `play_events` stays the "meaningful listen" history used
+ * by Library/Home, so existing UI semantics are unchanged. `endReason` is COMPLETED,
+ * SKIPPED, QUEUE_CHANGED, ERROR, STOPPED or KILLED; `completionPct` is -1 when the track
+ * duration was unknown.
+ */
+@Entity(
+    tableName = "listening_sessions",
+    indices = [Index("songId", "startedAtMs"), Index("startedAtMs")],
+)
+data class ListeningSessionEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val songId: String,
+    val title: String,
+    val subtitle: String,
+    val thumbnailUrl: String? = null,
+    val artistBrowseId: String? = null,
+    val startedAtMs: Long,
+    val endedAtMs: Long,
+    val listenedMs: Long,
+    val trackDurationMs: Long = 0,
+    val completionPct: Int = -1,
+    val endReason: String,
+    val source: String = "QUEUE",
+    val isReplay: Boolean = false,
+)
+
+/**
+ * One recommendation shown to the user (shelf + rank + candidate source). Required to
+ * evaluate the recommender later: without impressions there is no way to know what was
+ * shown, only what was played.
+ */
+@Entity(
+    tableName = "recommendation_impressions",
+    indices = [Index("songId", "shownAtMs"), Index("shelf", "shownAtMs")],
+)
+data class RecommendationImpressionEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val shelf: String,
+    val songId: String,
+    val rank: Int,
+    val source: String,
+    val seedSongId: String? = null,
+    val algorithmVersion: Int = 2,
+    val shownAtMs: Long,
+)
+
+/**
+ * A saved (hearted) album/single/EP, keyed by browseId (MPREb...). Stores display
+ * metadata so the Library shelf can render it without a network round trip.
+ */
+@Entity(tableName = "liked_albums")
+data class LikedAlbumEntity(
+    @PrimaryKey val browseId: String,
+    val title: String,
+    val artistName: String? = null,
+    val thumbnailUrl: String? = null,
+    val likedAtMs: Long,
+)
+
 /** Downloads list row: download columns joined with song metadata. */
 data class DownloadedSongRow(
     val songId: String,
@@ -301,6 +362,10 @@ interface PlaylistDao {
     @Query("SELECT songId FROM playlist_songs WHERE playlistId = :playlistId ORDER BY position ASC")
     suspend fun songIdsInOrder(playlistId: Long): List<String>
 
+    /** Every playlist entry (weak taste signal: what the user deliberately keeps). */
+    @Query("SELECT * FROM playlist_songs")
+    suspend fun allEntries(): List<PlaylistSongEntity>
+
     @Query("UPDATE playlists SET updatedAtMs = :nowMs WHERE id = :playlistId")
     suspend fun touch(playlistId: Long, nowMs: Long)
 
@@ -322,6 +387,9 @@ interface LikeDao {
     @Query("SELECT songId FROM likes ORDER BY likedAtMs DESC")
     fun observeLikedIds(): Flow<List<String>>
 
+    @Query("SELECT * FROM likes")
+    suspend fun all(): List<LikeEntity>
+
     @Query(
         """
         SELECT s.* FROM likes l JOIN songs s ON s.songId = l.songId
@@ -341,6 +409,9 @@ interface LikeDao {
 interface FollowDao {
     @Query("SELECT artistBrowseId FROM follows ORDER BY followedAtMs DESC")
     fun observeFollowedIds(): Flow<List<String>>
+
+    @Query("SELECT * FROM follows")
+    suspend fun all(): List<FollowEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun follow(entity: FollowEntity)
@@ -372,6 +443,60 @@ interface DownloadDao {
 
     @Query("DELETE FROM downloads WHERE songId = :songId")
     suspend fun remove(songId: String)
+}
+
+/** Listening-session history: raw capture for the taste profile (all sessions >= 5 s). */
+@Dao
+interface ListeningSessionDao {
+    @Insert
+    suspend fun insert(session: ListeningSessionEntity): Long
+
+    @Query("SELECT * FROM listening_sessions ORDER BY startedAtMs DESC LIMIT :limit")
+    suspend fun recent(limit: Int): List<ListeningSessionEntity>
+
+    @Query(
+        "SELECT * FROM listening_sessions WHERE startedAtMs >= :sinceMs " +
+            "ORDER BY startedAtMs DESC LIMIT :limit"
+    )
+    suspend fun since(sinceMs: Long, limit: Int = 5000): List<ListeningSessionEntity>
+
+    @Query(
+        "SELECT COUNT(*) FROM listening_sessions " +
+            "WHERE songId = :songId AND startedAtMs >= :sinceMs"
+    )
+    suspend fun countSince(songId: String, sinceMs: Long): Int
+
+    @Query("DELETE FROM listening_sessions")
+    suspend fun clearAll()
+}
+
+/** Recommendation impressions: what was shown, where and at which rank (local-only). */
+@Dao
+interface RecommendationImpressionDao {
+    @Insert
+    suspend fun insertAll(entries: List<RecommendationImpressionEntity>)
+
+    @Query("SELECT DISTINCT songId FROM recommendation_impressions WHERE shownAtMs >= :sinceMs")
+    suspend fun songIdsSince(sinceMs: Long): List<String>
+
+    @Query("DELETE FROM recommendation_impressions")
+    suspend fun clearAll()
+}
+
+/** Saved albums: hearted album/single/EP pages, newest first. */
+@Dao
+interface LikedAlbumDao {
+    @Query("SELECT browseId FROM liked_albums ORDER BY likedAtMs DESC")
+    fun observeIds(): Flow<List<String>>
+
+    @Query("SELECT * FROM liked_albums ORDER BY likedAtMs DESC")
+    fun observeAll(): Flow<List<LikedAlbumEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun like(album: LikedAlbumEntity)
+
+    @Query("DELETE FROM liked_albums WHERE browseId = :browseId")
+    suspend fun unlike(browseId: String)
 }
 
 /** v1 (play_events only) → v2 (A2 catalog/playlists/likes/follows). Existing play history is kept. */
@@ -432,6 +557,56 @@ val MIGRATION_2_3 = object : Migration(2, 3) {
     }
 }
 
+/** v3 (downloads) → v4 (listening sessions + recommendation impressions). Purely additive. */
+val MIGRATION_3_4 = object : Migration(3, 4) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `listening_sessions` (" +
+                "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                "`songId` TEXT NOT NULL, `title` TEXT NOT NULL, `subtitle` TEXT NOT NULL, " +
+                "`thumbnailUrl` TEXT, `artistBrowseId` TEXT, " +
+                "`startedAtMs` INTEGER NOT NULL, `endedAtMs` INTEGER NOT NULL, " +
+                "`listenedMs` INTEGER NOT NULL, `trackDurationMs` INTEGER NOT NULL, " +
+                "`completionPct` INTEGER NOT NULL, `endReason` TEXT NOT NULL, " +
+                "`source` TEXT NOT NULL, `isReplay` INTEGER NOT NULL)"
+        )
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_listening_sessions_songId_startedAtMs` " +
+                "ON `listening_sessions` (`songId`, `startedAtMs`)"
+        )
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_listening_sessions_startedAtMs` " +
+                "ON `listening_sessions` (`startedAtMs`)"
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `recommendation_impressions` (" +
+                "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                "`shelf` TEXT NOT NULL, `songId` TEXT NOT NULL, `rank` INTEGER NOT NULL, " +
+                "`source` TEXT NOT NULL, `seedSongId` TEXT, " +
+                "`algorithmVersion` INTEGER NOT NULL, `shownAtMs` INTEGER NOT NULL)"
+        )
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_recommendation_impressions_songId_shownAtMs` " +
+                "ON `recommendation_impressions` (`songId`, `shownAtMs`)"
+        )
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_recommendation_impressions_shelf_shownAtMs` " +
+                "ON `recommendation_impressions` (`shelf`, `shownAtMs`)"
+        )
+    }
+}
+
+/** v4 (listening sessions) → v5 (saved albums). Purely additive. */
+val MIGRATION_4_5 = object : Migration(4, 5) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `liked_albums` (" +
+                "`browseId` TEXT NOT NULL, `title` TEXT NOT NULL, `artistName` TEXT, " +
+                "`thumbnailUrl` TEXT, `likedAtMs` INTEGER NOT NULL, PRIMARY KEY(`browseId`))"
+        )
+    }
+}
+
 @Database(
     entities = [
         PlayEventEntity::class,
@@ -443,8 +618,11 @@ val MIGRATION_2_3 = object : Migration(2, 3) {
         LikeEntity::class,
         FollowEntity::class,
         DownloadEntity::class,
+        ListeningSessionEntity::class,
+        RecommendationImpressionEntity::class,
+        LikedAlbumEntity::class,
     ],
-    version = 3,
+    version = 5,
     exportSchema = false,
 )
 abstract class DozeDatabase : RoomDatabase() {
@@ -456,6 +634,9 @@ abstract class DozeDatabase : RoomDatabase() {
     abstract fun likeDao(): LikeDao
     abstract fun followDao(): FollowDao
     abstract fun downloadDao(): DownloadDao
+    abstract fun listeningSessionDao(): ListeningSessionDao
+    abstract fun recommendationImpressionDao(): RecommendationImpressionDao
+    abstract fun likedAlbumDao(): LikedAlbumDao
 
     companion object {
         @Volatile private var instance: DozeDatabase? = null
@@ -464,7 +645,7 @@ abstract class DozeDatabase : RoomDatabase() {
         fun get(context: Context): DozeDatabase = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(
                 context.applicationContext, DozeDatabase::class.java, "doze.db"
-            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3).build().also { instance = it }
+            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5).build().also { instance = it }
         }
     }
 }

@@ -114,7 +114,7 @@ fun ArtistScreen(
         Box(Modifier.fillMaxSize()) {
             LazyColumn(
                 state = listState,
-                contentPadding = PaddingValues(bottom = 32.dp),
+                contentPadding = PaddingValues(bottom = 96.dp),
                 modifier = Modifier.fillMaxSize(),
             ) {
                 item { Hero(hero = hero, seed = seed) }
@@ -187,11 +187,23 @@ fun ArtistScreen(
                         }
                         if (state.albums.isNotEmpty()) {
                             item { SectionTitle("Albums") }
-                            item { MediaRow(state.albums) { onOpenAlbum(it) } }
+                            item {
+                                MediaRow(
+                                    state.albums,
+                                    likedAlbumIds = state.likedAlbumIds,
+                                    onToggleAlbumLike = { viewModel.toggleAlbumLike(it) },
+                                ) { onOpenAlbum(it) }
+                            }
                         }
                         if (state.singles.isNotEmpty()) {
                             item { SectionTitle("Singles & EPs") }
-                            item { MediaRow(state.singles) { onOpenAlbum(it) } }
+                            item {
+                                MediaRow(
+                                    state.singles,
+                                    likedAlbumIds = state.likedAlbumIds,
+                                    onToggleAlbumLike = { viewModel.toggleAlbumLike(it) },
+                                ) { onOpenAlbum(it) }
+                            }
                         }
                         if (state.playlists.isNotEmpty()) {
                             item { SectionTitle("Playlists") }
@@ -417,9 +429,14 @@ private fun SectionTitle(title: String, action: String? = null, onAction: (() ->
     }
 }
 
-/** Horizontal square cards (albums, singles, playlists). */
+/** Horizontal square cards (albums, singles, playlists), with an optional heart overlay. */
 @Composable
-private fun MediaRow(items: List<SongItem>, onClick: (SongItem) -> Unit) {
+private fun MediaRow(
+    items: List<SongItem>,
+    likedAlbumIds: Set<String> = emptySet(),
+    onToggleAlbumLike: ((SongItem) -> Unit)? = null,
+    onClick: (SongItem) -> Unit,
+) {
     LazyRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 4.dp),
@@ -428,7 +445,25 @@ private fun MediaRow(items: List<SongItem>, onClick: (SongItem) -> Unit) {
             Column(
                 modifier = Modifier.width(144.dp).clip(RoundedCornerShape(16.dp)).clickable { onClick(item) },
             ) {
-                ArtworkImage(item.thumbnailUrl, 144.dp)
+                Box {
+                    ArtworkImage(item.thumbnailUrl, 144.dp)
+                    if (onToggleAlbumLike != null) {
+                        val saved = item.browseId != null && item.browseId in likedAlbumIds
+                        IconButton(
+                            onClick = { onToggleAlbumLike(item) },
+                            modifier = Modifier.align(Alignment.TopEnd).padding(4.dp).size(32.dp)
+                                .background(Color.Black.copy(alpha = 0.4f), CircleShape),
+                        ) {
+                            Icon(
+                                imageVector = if (saved) Icons.Filled.Favorite
+                                else Icons.Outlined.FavoriteBorder,
+                                contentDescription = if (saved) "Remove saved album" else "Save album",
+                                tint = if (saved) MaterialTheme.colorScheme.primary else Color.White,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                }
                 Spacer(Modifier.height(6.dp))
                 Text(
                     text = item.title,

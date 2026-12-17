@@ -107,7 +107,7 @@ fun SearchResultsSection(
                     Spacer(Modifier.height(8.dp))
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(bottom = 24.dp),
+                        contentPadding = PaddingValues(bottom = 96.dp),
                     ) {
                         itemsIndexed(visible) { index, item ->
                             SongRow(
@@ -130,7 +130,7 @@ fun SearchResultsSection(
                 val previous = state.previousSongs
                 LazyColumn(
                     modifier = Modifier.fillMaxWidth(),
-                    contentPadding = PaddingValues(bottom = 24.dp),
+                    contentPadding = PaddingValues(bottom = 96.dp),
                 ) {
                     itemsIndexed(previous) { index, item ->
                         SongRow(

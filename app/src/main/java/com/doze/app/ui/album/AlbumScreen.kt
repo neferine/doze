@@ -21,7 +21,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.outlined.FavoriteBorder
 import com.doze.app.ui.components.ShuffleIcon
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -32,6 +34,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -43,13 +46,14 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.doze.app.data.AppContainer
 import com.doze.app.ui.components.ArtworkImage
-import com.doze.app.ui.components.BackButton
+import com.doze.app.ui.components.CollapsingTopBar
 import com.doze.app.ui.components.EmptyState
 import com.doze.app.ui.components.ErrorState
 import com.doze.app.ui.components.LoadingState
@@ -81,15 +85,19 @@ fun AlbumScreen(
     val viewModel = remember(seed.browseId, seed.browseParams) { AlbumViewModel(container, seed) }
     val state = viewModel.state
     val header = state.header ?: seed
+    val scrollState = rememberScrollState()
+    val collapseAt = with(LocalDensity.current) { 220.dp.roundToPx() }
+    val collapsed by remember { derivedStateOf { scrollState.value > collapseAt } }
 
     Surface(
         color = MaterialTheme.colorScheme.background,
         contentColor = MaterialTheme.colorScheme.onBackground,
         modifier = Modifier.fillMaxSize(),
     ) {
-        Column(
-            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
-        ) {
+        Box(Modifier.fillMaxSize()) {
+            Column(
+                modifier = Modifier.fillMaxSize().verticalScroll(scrollState),
+            ) {
             // Hero: square collection artwork cropped full-bleed, title overlaid bottom-left.
             val heroUrl = header.thumbnailUrl?.takeIf { it.isNotBlank() }
             val fallbackUrl = highResArtworkUrl(seed.thumbnailUrl)
@@ -130,13 +138,6 @@ fun AlbumScreen(
                             )
                         )
                 )
-                Box(
-                    // The Scaffold content already sits below the status bar.
-                    modifier = Modifier.fillMaxWidth()
-                        .padding(start = 20.dp, top = 8.dp),
-                ) {
-                    BackButton(onClick = onBack, onArtwork = true)
-                }
                 Column(
                     modifier = Modifier.align(Alignment.BottomStart)
                         .padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 24.dp),
@@ -197,7 +198,10 @@ fun AlbumScreen(
                     state.error != null -> ErrorState(state.error) { viewModel.load() }
                     state.tracks.isEmpty() -> EmptyState("No playable songs on this page yet.")
                     else -> {
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
                             Button(onClick = { onPlayItems(state.tracks, 0) }) {
                                 Icon(Icons.Filled.PlayArrow, contentDescription = null)
                                 Spacer(Modifier.width(6.dp))
@@ -210,6 +214,18 @@ fun AlbumScreen(
                                 Icon(ShuffleIcon, contentDescription = null)
                                 Spacer(Modifier.width(6.dp))
                                 Text("Shuffle")
+                            }
+                            Spacer(Modifier.weight(1f))
+                            val albumId = header.browseId ?: seed.browseId
+                            val albumLiked = albumId != null && albumId in state.likedAlbumIds
+                            IconButton(onClick = { viewModel.toggleAlbumLike(header) }) {
+                                Icon(
+                                    imageVector = if (albumLiked) Icons.Filled.Favorite
+                                    else Icons.Outlined.FavoriteBorder,
+                                    contentDescription = if (albumLiked) "Remove saved album" else "Save album",
+                                    tint = if (albumLiked) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.onSurface,
+                                )
                             }
                         }
                         Spacer(Modifier.height(12.dp))
@@ -243,30 +259,53 @@ fun AlbumScreen(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         items(state.moreAlbums) { album ->
-                            Column(
-                                modifier = Modifier.width(144.dp)
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .clickable { onOpenAlbum(album) },
-                            ) {
-                                ArtworkImage(album.thumbnailUrl, 144.dp)
+                            Column(modifier = Modifier.width(144.dp)) {
+                                Box {
+                                    ArtworkImage(
+                                        album.thumbnailUrl,
+                                        144.dp,
+                                        Modifier.clip(RoundedCornerShape(16.dp))
+                                            .clickable { onOpenAlbum(album) },
+                                    )
+                                    val saved = album.browseId != null &&
+                                        album.browseId in state.likedAlbumIds
+                                    IconButton(
+                                        onClick = { viewModel.toggleAlbumLike(album) },
+                                        modifier = Modifier.align(Alignment.TopEnd)
+                                            .padding(4.dp).size(32.dp)
+                                            .background(Color.Black.copy(alpha = 0.4f), CircleShape),
+                                    ) {
+                                        Icon(
+                                            imageVector = if (saved) Icons.Filled.Favorite
+                                            else Icons.Outlined.FavoriteBorder,
+                                            contentDescription = if (saved) "Remove saved album"
+                                            else "Save album",
+                                            tint = if (saved) MaterialTheme.colorScheme.primary
+                                            else Color.White,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                }
                                 Spacer(Modifier.height(6.dp))
-                                Text(
-                                    text = album.title,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(start = 3.dp),
-                                )
-                                val sub = album.subtitle.trim()
-                                if (sub.isNotBlank()) {
+                                Column(Modifier.clickable { onOpenAlbum(album) }) {
                                     Text(
-                                        text = sub,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        text = album.title,
+                                        style = MaterialTheme.typography.bodyMedium,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.padding(start = 3.dp),
                                     )
+                                    val sub = album.subtitle.trim()
+                                    if (sub.isNotBlank()) {
+                                        Text(
+                                            text = sub,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.padding(start = 3.dp),
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -276,6 +315,13 @@ fun AlbumScreen(
                 // Clear the floating mini-player above the nav.
                 Spacer(Modifier.height(96.dp))
             }
+        }
+        CollapsingTopBar(
+                title = header.title,
+                collapsed = collapsed,
+                onBack = onBack,
+                modifier = Modifier.align(Alignment.TopStart),
+            )
         }
     }
 }

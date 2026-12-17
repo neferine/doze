@@ -7,8 +7,8 @@ import com.doze.core.pickAudioFormat
 import kotlinx.coroutines.runBlocking
 import java.io.IOException
 
-/** A resolved, playable audio stream for a songId. */
-data class ResolvedStream(val format: AudioFormat)
+/** A resolved, playable audio stream for a songId (+ the persona that served it, for diagnostics). */
+data class ResolvedStream(val format: AudioFormat, val clientName: String? = null)
 
 /**
  * Just-in-time stream resolving (M2/M5):
@@ -22,7 +22,13 @@ class StreamResolver(
     private val youTube: YouTube = YouTube(),
     private val qualityProvider: suspend () -> AudioQuality = { AudioQuality.AUTO },
 ) {
-    private data class CachedUrl(val url: String, val expiresAtMs: Long, val itag: Int, val contentLength: Long?)
+    private data class CachedUrl(
+        val url: String,
+        val expiresAtMs: Long,
+        val itag: Int,
+        val contentLength: Long?,
+        val clientName: String?,
+    )
 
     /** Resolve [songId] to a playable format or throw [IOException] with a plain-English reason. */
     suspend fun resolve(songId: String): ResolvedStream {
@@ -30,7 +36,8 @@ class StreamResolver(
         urlCache[songId]?.let { cached ->
             if (now < cached.expiresAtMs) {
                 return ResolvedStream(
-                    AudioFormat(cached.itag, "audio/webm", 0, cached.url, contentLength = cached.contentLength)
+                    AudioFormat(cached.itag, "audio/webm", 0, cached.url, contentLength = cached.contentLength),
+                    cached.clientName,
                 )
             }
             urlCache.remove(songId) // expired - refetch (absolute-expiry check, per spec)
@@ -44,8 +51,8 @@ class StreamResolver(
             ?: throw IOException("No playable audio stream for this song.")
         preferredItag[songId] = format.itag
         val expiresAt = player.absoluteExpiryMs(now) ?: (now + 5 * 60 * 1000L)
-        urlCache[songId] = CachedUrl(format.url!!, expiresAt, format.itag, format.contentLength)
-        return ResolvedStream(format)
+        urlCache[songId] = CachedUrl(format.url!!, expiresAt, format.itag, format.contentLength, player.clientName)
+        return ResolvedStream(format, player.clientName)
     }
 
     /** Blocking bridge for ExoPlayer's loader thread (DataSource.open is synchronous). */

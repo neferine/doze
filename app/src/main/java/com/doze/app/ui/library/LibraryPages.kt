@@ -27,7 +27,6 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -109,10 +108,6 @@ fun LibraryDetailPage(
                 if (page == LibraryPage.PLAYLISTS) {
                     IconButton(onClick = { showCreate = true }) {
                         Icon(Icons.Filled.Add, contentDescription = "New playlist")
-                    }
-                } else {
-                    IconButton(onClick = onGoSearch) {
-                        Icon(Icons.Rounded.Search, contentDescription = "Search")
                     }
                 }
             }

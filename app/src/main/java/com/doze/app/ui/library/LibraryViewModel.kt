@@ -29,6 +29,10 @@ data class LibraryUiState(
     val likedIds: Set<String> = emptySet(),
     /** Liked songs as playable items (QA-09: backed by the existing likedSongs Flow). */
     val likedItems: List<SongItem> = emptyList(),
+    /** Saved (hearted) albums, newest first. */
+    val likedAlbums: List<com.doze.app.data.LikedAlbumEntity> = emptyList(),
+    /** Artists you follow, for the Library artist row. */
+    val followedArtists: List<SongItem> = emptyList(),
     /**: downloaded songs (Downloads tab) and their ids (player button state). */
     val downloads: List<com.doze.app.data.DownloadedSongRow> = emptyList(),
     val downloadedIds: Set<String> = emptySet(),
@@ -113,6 +117,32 @@ class LibraryViewModel(private val container: AppContainer) : ViewModel() {
             container.libraryRepository.likedSongs
                 .catch { }
                 .collect { songs -> state = state.copy(likedItems = songs.map { it.toSongItem() }) }
+        }
+        viewModelScope.launch {
+            container.libraryRepository.likedAlbums
+                .catch { }
+                .collect { albums -> state = state.copy(likedAlbums = albums) }
+        }
+        viewModelScope.launch {
+            // Follows store browseIds only: resolve display names/artwork from the
+            // local artists catalogue (kept fresh whenever an artist page is opened).
+            val artists = runCatching { container.artistDao.all() }.getOrDefault(emptyList())
+            container.libraryRepository.followedIds.catch { }.collect { ids ->
+                val followed = ids.toSet()
+                state = state.copy(
+                    followedArtists = artists
+                        .filter { it.browseId in followed }
+                        .map {
+                            SongItem(
+                                id = "",
+                                title = it.name,
+                                thumbnailUrl = it.thumbnailUrl,
+                                browseId = it.browseId,
+                                kind = com.doze.core.ItemKind.ARTIST,
+                            )
+                        }
+                )
+            }
         }
         viewModelScope.launch {
             container.database.downloadDao().observeAll()

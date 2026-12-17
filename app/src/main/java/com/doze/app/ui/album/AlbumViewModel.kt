@@ -19,6 +19,8 @@ data class AlbumUiState(
     val tracks: List<SongItem> = emptyList(),
     val moreAlbums: List<SongItem> = emptyList(),
     val likedIds: Set<String> = emptySet(),
+    /** Saved (hearted) album browseIds. */
+    val likedAlbumIds: Set<String> = emptySet(),
 )
 
 /**
@@ -36,6 +38,11 @@ class AlbumViewModel(
     init {
         viewModelScope.launch {
             container.libraryRepository.likedIds.catch { }.collect { state = state.copy(likedIds = it.toSet()) }
+        }
+        viewModelScope.launch {
+            container.libraryRepository.likedAlbumIds.catch { }.collect {
+                state = state.copy(likedAlbumIds = it.toSet())
+            }
         }
         load()
     }
@@ -96,6 +103,20 @@ class AlbumViewModel(
         val currentlyLiked = item.id in state.likedIds
         viewModelScope.launch {
             runCatching { container.libraryRepository.toggleLike(item, currentlyLiked) }
+        }
+    }
+
+    /** Save/unsave this album (or one of the "Releases for you" cards). */
+    fun toggleAlbumLike(item: SongItem) {
+        val browseId = item.browseId ?: seed.browseId ?: return
+        val currentlyLiked = browseId in state.likedAlbumIds
+        viewModelScope.launch {
+            runCatching {
+                container.libraryRepository.toggleAlbumLike(
+                    item.copy(browseId = browseId),
+                    currentlyLiked,
+                )
+            }
         }
     }
 }

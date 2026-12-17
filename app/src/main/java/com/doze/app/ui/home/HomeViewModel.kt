@@ -6,40 +6,54 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.doze.app.data.AppContainer
+import com.doze.app.data.ForYouResult
 import com.doze.app.data.PlayEventEntity
 import com.doze.app.data.PlaylistPreviewThumb
 import com.doze.app.data.PlaylistWithCount
+import com.doze.app.data.normalizeArtistKey
 import com.doze.core.ItemKind
 import com.doze.core.SongItem
 import com.doze.core.Surface
-import com.doze.core.classifiedKind
-import com.doze.core.isPlayableSong
 import com.doze.core.recommendableOn
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+
+/** A locally assembled collection opened as a page (Your mix, Discover). */
+data class MixCollection(
+    val title: String,
+    val subtitle: String,
+    val items: List<SongItem>,
+    val coverUrls: List<String?> = emptyList(),
+)
 
 data class HomeUiState(
     val loading: Boolean = true,
     val browseItems: List<SongItem> = emptyList(),
     val browseError: String? = null,
     val recentEvents: List<PlayEventEntity> = emptyList(),
-    val mostPlayedSongIds: List<String> = emptyList(),
     /** Moods & genres category groups (A2); empty while loading or on failure. */
     val categories: List<com.doze.core.CategoryGroup> = emptyList(),
     /** Local playlists + collage thumbs (A2, live from Room for the home playlists shelf). */
     val playlists: List<PlaylistWithCount> = emptyList(),
     val previewThumbs: List<PlaylistPreviewThumb> = emptyList(),
-    /** Locally followed artist browseIds (QA-09: boosts Home favorite artists). */
+    /** Locally followed artist browseIds (boosts the artist tiles). */
     val followedIds: Set<String> = emptySet(),
-    /** "Since you like <artist>": related ARTIST rows from that artist's browse page. */
-    val sinceYouLikeArtist: String? = null,
-    val sinceYouLikeThumb: String? = null,
-    val sinceYouLikeItems: List<SongItem> = emptyList(),
-    /** Taste-based radio picks (For you shelf), regenerated on load/refresh. */
+    /** Taste-ranked picks behind the mixes and the Your mix tile. */
     val forYouItems: List<SongItem> = emptyList(),
     val forYouLoading: Boolean = false,
+    /** Per-song explanation from the ranker ("Because you listened to X"). */
+    val forYouReasons: Map<String, String> = emptyMap(),
+    /** Home-feed songs by artists outside the taste profile (Discover tile). */
+    val discoverItems: List<SongItem> = emptyList(),
+    /** Normalized artist name -> browseId from the local artists catalogue. */
+    val knownArtistIds: Map<String, String> = emptyMap(),
 ) {
+    /** Honest shelf subtitle: the strongest explanation, else the generic one. */
+    val forYouSubtitle: String
+        get() = forYouReasons.values.firstOrNull { it.startsWith("Because you listened to ") }
+            ?: "Built from what you play, like and follow"
+
     /** Distinct recent songs, newest first (Jump back in shelf). */
     val jumpBackItems: List<SongItem>
         get() = recentEvents
@@ -47,7 +61,7 @@ data class HomeUiState(
             .take(10)
             .map { it.toSongItem() }
 
-    /** Most played songIds, most total listening time first (filled by load()). */
+    /** Most played songs, most total listening time first. */
     val mostPlayedItems: List<SongItem>
         get() = recentEvents
             .groupBy { it.songId }
@@ -59,37 +73,66 @@ data class HomeUiState(
             .take(10)
             .map { it.toSongItem() }
 
-    /** Quick picks: most played first, falling back to the browse feed until stats exist.
-     *  browse fallback is Songs-only (music-only surfaces allowlist). */
-    val quickPicks: List<SongItem>
-        get() = if (mostPlayedItems.isNotEmpty()) mostPlayedItems.take(6)
-        else browseItems.filter { it.isPlayableSong }.take(6)
+    /** The gradient "Your mix" tile: the ranked pool, or heavy rotation before any ranking. */
+    val yourMixItems: List<SongItem>
+        get() = forYouItems.ifEmpty { mostPlayedItems }
 
-    /** Top artist by listening (most played, then recency); "" until history exists. */
-    val topArtistName: String
-        get() = (mostPlayedItems + jumpBackItems)
-            .firstOrNull { it.artist.isNotBlank() }?.artist?.trim().orEmpty()
-
-    /** Browse feed linked-artist ref matching [topArtistName] (history rows carry none). */
-    val topArtistBrowseId: String?
-        get() {
-            val name = topArtistName
-            if (name.isEmpty()) return null
-            return (mostPlayedItems + jumpBackItems + browseItems)
-                .firstNotNullOfOrNull { item ->
-                    item.artistRefs.firstOrNull {
-                        it.name.equals(name, ignoreCase = true) && !it.browseId.isNullOrBlank()
-                    }?.browseId
-                }
+    /** Your mix opened as a page (like a playlist). */
+    val yourMix: MixCollection?
+        get() = yourMixItems.takeIf { it.isNotEmpty() }?.let {
+            MixCollection(
+                title = "Your mix",
+                subtitle = "Ranked from what you play, like and follow",
+                items = it,
+                coverUrls = it.mapNotNull { song -> song.thumbnailUrl }.distinct().take(4),
+            )
         }
 
-    val topArtistThumb: String?
-        get() {
-            val name = topArtistName
-            if (name.isEmpty()) return null
-            return (mostPlayedItems + jumpBackItems + browseItems)
-                .firstOrNull { it.artist.equals(name, ignoreCase = true) }?.thumbnailUrl
+    /** Discover opened as a page (like a playlist). */
+    val discoverMix: MixCollection?
+        get() = discoverItems.takeIf { it.isNotEmpty() }?.let {
+            MixCollection(
+                title = "Discover",
+                subtitle = "Artists outside your usual rotation",
+                items = it,
+                coverUrls = it.mapNotNull { song -> song.thumbnailUrl }.distinct().take(4),
+            )
         }
+
+    /**
+     * One tile per distinct artist from history + browse, followed artists first.
+     * Only artists with a known browseId are kept: every tile opens its artist page.
+     */
+    val artistTiles: List<SongItem>
+        get() {
+            val seen = mutableSetOf<String>()
+            val out = mutableListOf<SongItem>()
+            for (candidate in mostPlayedItems + jumpBackItems + browseItems) {
+                val name = candidate.artist.trim()
+                if (name.isEmpty() || !seen.add(name.lowercase())) continue
+                val browseId = candidate.artistRefs.firstOrNull()?.browseId
+                    ?: knownArtistIds[normalizeArtistKey(name)]
+                    ?: browseItems.firstNotNullOfOrNull { browse ->
+                        browse.artistRefs.firstOrNull {
+                            it.name.equals(name, ignoreCase = true)
+                        }?.browseId
+                    }
+                if (browseId.isNullOrBlank()) continue
+                out += SongItem(
+                    id = "",
+                    title = name,
+                    thumbnailUrl = candidate.thumbnailUrl,
+                    browseId = browseId,
+                    kind = ItemKind.ARTIST,
+                )
+                if (out.size >= ARTIST_TILE_LIMIT) break
+            }
+            return out.sortedByDescending { it.browseId in followedIds }
+        }
+
+    private companion object {
+        const val ARTIST_TILE_LIMIT = 10
+    }
 }
 
 fun PlayEventEntity.toSongItem(): SongItem = SongItem(
@@ -99,7 +142,7 @@ fun PlayEventEntity.toSongItem(): SongItem = SongItem(
     thumbnailUrl = thumbnailUrl,
 )
 
-/** Home state: local stats (instant, offline-safe) plus the live browse feed (Recommended/trending). */
+/** Home state: local stats (instant, offline-safe) plus the live browse feed. */
 class HomeViewModel(private val container: AppContainer) : ViewModel() {
     var state by mutableStateOf(HomeUiState())
         private set
@@ -126,13 +169,15 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
 
     fun load() {
         state = state.copy(loading = true, browseError = null)
-        refreshForYou()
         viewModelScope.launch {
             val events = runCatching { container.playEventDao.recentEvents(200).first() }
                 .getOrDefault(emptyList())
-            state = state.copy(recentEvents = events)
+            val knownArtists = runCatching { container.artistDao.all() }
+                .getOrDefault(emptyList())
+                .associate { normalizeArtistKey(it.name) to it.browseId }
+            state = state.copy(recentEvents = events, knownArtistIds = knownArtists)
             try {
-                //Home surfaces show classified Songs only (videos/podcasts/live hidden).
+                // Home surfaces show classified Songs only (videos/podcasts/live hidden).
                 val browse = container.youTube.browse().recommendableOn(Surface.HOME)
                 state = state.copy(browseItems = browse, browseError = null, loading = false)
             } catch (e: Exception) {
@@ -141,53 +186,48 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
                     browseError = "Could not load recommendations. Check your connection."
                 )
             }
-            // failure just hides the section (Home stays usable offline).
+            // Failure just hides the section (Home stays usable offline).
             state = state.copy(
                 categories = runCatching { container.youTube.categories() }.getOrDefault(emptyList())
             )
-            // Related-artists shelf from that artist's
-            // browse page (same source as the artist page). Cached per seed artist;
-            // any failure simply hides the section.
-            val seedId = state.topArtistBrowseId
-            val seedName = state.topArtistName
-            if (!seedId.isNullOrBlank() && seedName.isNotBlank() &&
-                state.sinceYouLikeArtist != seedName
-            ) {
-                val related = runCatching {
-                    val page = container.youTube.browsePage(seedId)
-                    val fromRelatedShelf = page.sections
-                        .filter { it.title?.contains("related", ignoreCase = true) == true }
-                        .flatMap { it.items }
-                    val candidates = fromRelatedShelf.ifEmpty {
-                        page.sections.flatMap { it.items }
-                    }
-                    candidates
-                        .filter {
-                            it.classifiedKind == ItemKind.ARTIST &&
-                                    !it.browseId.isNullOrBlank() &&
-                                    !it.title.equals(seedName, ignoreCase = true)
-                        }
-                        .distinctBy { it.browseId }
-                        .take(6)
-                }.getOrDefault(emptyList())
-                if (related.isNotEmpty()) {
-                    state = state.copy(
-                        sinceYouLikeArtist = seedName,
-                        sinceYouLikeThumb = state.topArtistThumb,
-                        sinceYouLikeItems = related,
-                    )
-                }
-            }
+            // Needs the browse feed for its exploration pool, so it runs after the fetch.
+            loadDiscover()
+            refreshForYou()
         }
     }
 
-    /** Re-roll the "For you" shelf from the current taste profile (radio + weighted shuffle). */
+    /** Discover tile: home-feed songs from artists the taste profile has never seen. */
+    private fun loadDiscover() {
+        viewModelScope.launch {
+            val items = runCatching { container.recommendations.discover(state.browseItems) }
+                .getOrDefault(emptyList())
+            state = state.copy(discoverItems = items)
+        }
+    }
+
+    /**
+     * Re-roll the taste pool behind the mixes. Candidates: familiar likes/plays,
+     * automix around the top seeds, and experiments from a long-tail seed plus the
+     * browse feed; the ranker decides order and the 60/30/10 mix.
+     */
     fun refreshForYou() {
         if (state.forYouLoading) return
         state = state.copy(forYouLoading = true)
         viewModelScope.launch {
-            val picks = runCatching { container.recommendations.forYou() }.getOrDefault(emptyList())
-            state = state.copy(forYouItems = picks, forYouLoading = false)
+            val result = runCatching {
+                // 32 = four full 2x4 pages, so no page ever ends with a half-empty row.
+                container.recommendations.forYouResult(limit = FOR_YOU_SIZE, explore = state.browseItems)
+            }.getOrDefault(ForYouResult())
+            state = state.copy(
+                forYouItems = result.items,
+                forYouReasons = result.reasons,
+                forYouLoading = false,
+            )
         }
+    }
+
+    private companion object {
+        /** Four full 2x4 pages of songs. */
+        const val FOR_YOU_SIZE = 32
     }
 }

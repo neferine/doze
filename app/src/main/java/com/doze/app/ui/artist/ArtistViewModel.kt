@@ -26,6 +26,8 @@ data class ArtistUiState(
     /** Local follow state (A2 follows table). */
     val followed: Boolean = false,
     val likedIds: Set<String> = emptySet(),
+    /** Saved (hearted) album browseIds. */
+    val likedAlbumIds: Set<String> = emptySet(),
 ) {
     val isEmpty: Boolean get() = topSongs.isEmpty() && albums.isEmpty() && singles.isEmpty() && related.isEmpty()
 }
@@ -53,6 +55,11 @@ class ArtistViewModel(
                 state = state.copy(likedIds = ids.toSet())
             }
         }
+        viewModelScope.launch {
+            container.libraryRepository.likedAlbumIds.catch { }.collect { ids ->
+                state = state.copy(likedAlbumIds = ids.toSet())
+            }
+        }
         load()
     }
 
@@ -70,6 +77,15 @@ class ArtistViewModel(
         val currentlyLiked = item.id in state.likedIds
         viewModelScope.launch {
             runCatching { container.libraryRepository.toggleLike(item, currentlyLiked) }
+        }
+    }
+
+    /** Save/unsave an album card on this artist page. */
+    fun toggleAlbumLike(item: SongItem) {
+        val browseId = item.browseId ?: return
+        val currentlyLiked = browseId in state.likedAlbumIds
+        viewModelScope.launch {
+            runCatching { container.libraryRepository.toggleAlbumLike(item, currentlyLiked) }
         }
     }
 

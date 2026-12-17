@@ -2,6 +2,7 @@ package com.doze.app.ui.category
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -23,15 +24,18 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.doze.app.data.AppContainer
 import com.doze.app.ui.components.ArtworkImage
-import com.doze.app.ui.components.BackButton
+import com.doze.app.ui.components.CollapsingTopBar
 import com.doze.app.ui.components.EmptyState
 import com.doze.app.ui.components.ErrorState
 import com.doze.app.ui.components.LoadingState
@@ -61,25 +65,31 @@ fun CategoryScreen(
     val viewModel = remember(seed.browseId, seed.params) { CategoryViewModel(container, seed) }
     val state = viewModel.state
     val page = state.page
+    val title = page?.header?.title?.ifBlank { seed.title } ?: seed.title
+    val scrollState = rememberScrollState()
+    val collapseAt = with(LocalDensity.current) { 72.dp.roundToPx() }
+    val collapsed by remember { derivedStateOf { scrollState.value > collapseAt } }
 
     Surface(
         color = MaterialTheme.colorScheme.background,
         contentColor = MaterialTheme.colorScheme.onBackground,
         modifier = Modifier.fillMaxSize(),
     ) {
-        Column(
-            // Insets come from the Scaffold content (this page sits inside it).
-            modifier = Modifier.fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp),
-        ) {
-            BackButton(onClick = onBack)
-            Text(
-                text = page?.header?.title?.ifBlank { seed.title } ?: seed.title,
-                style = MaterialTheme.typography.headlineMedium,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
+        Box(Modifier.fillMaxSize()) {
+            Column(
+                // Insets come from the Scaffold content (this page sits inside it).
+                modifier = Modifier.fillMaxSize()
+                    .verticalScroll(scrollState)
+                    .padding(horizontal = 20.dp),
+            ) {
+                // Room for the overlaid top bar until it collapses.
+                Spacer(Modifier.height(56.dp))
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.headlineMedium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
             val subtitle = page?.header?.subtitle.orEmpty()
             if (subtitle.isNotBlank()) {
                 Spacer(Modifier.height(4.dp))
@@ -201,6 +211,13 @@ fun CategoryScreen(
             }
             // Clear the floating mini-player above the nav.
             Spacer(Modifier.height(96.dp))
+            }
+            CollapsingTopBar(
+                title = title,
+                collapsed = collapsed,
+                onBack = onBack,
+                modifier = Modifier.align(Alignment.TopStart),
+            )
         }
     }
 }

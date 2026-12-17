@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -17,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -44,6 +44,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -53,6 +54,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -66,7 +68,7 @@ import coil.request.ImageRequest
 import com.doze.app.data.AppContainer
 import com.doze.app.data.toSongItem
 import com.doze.app.ui.components.ArtworkImage
-import com.doze.app.ui.components.BackButton
+import com.doze.app.ui.components.CollapsingTopBar
 import com.doze.app.ui.components.ConfirmDialog
 import com.doze.app.ui.components.EmptyState
 import com.doze.app.ui.components.LoadingState
@@ -99,6 +101,13 @@ fun PlaylistDetailScreen(
     var draggingIndex by remember { mutableStateOf<Int?>(null) }
     var dragOffsetY by remember { mutableFloatStateOf(0f) }
     val itemHeightPx = with(LocalDensity.current) { 72.dp.toPx() }
+    val listState = rememberLazyListState()
+    val collapseAt = with(LocalDensity.current) { 220.dp.roundToPx() }
+    val collapsed by remember {
+        derivedStateOf {
+            listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > collapseAt
+        }
+    }
 
     fun finishDrag() {
         val from = draggingIndex ?: return
@@ -114,112 +123,64 @@ fun PlaylistDetailScreen(
         contentColor = MaterialTheme.colorScheme.onBackground,
         modifier = Modifier.fillMaxSize(),
     ) {
-        LazyColumn(
-            // Insets come from the Scaffold content; the bottom padding keeps the
-            // last rows clear of the floating mini-player.
-            modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 96.dp),
-        ) {
-            item {
-                // Back arrow on the left, playlist overflow (⋮) aligned to the right.
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    BackButton(onClick = onBack)
-                    Spacer(Modifier.weight(1f))
-                    if (state.playlist != null) {
-                        IconButton(onClick = { showMenu = true }) {
-                            Icon(Icons.Filled.MoreVert, contentDescription = "Playlist options")
-                        }
-                    }
+        Box(Modifier.fillMaxSize()) {
+            LazyColumn(
+                // Insets come from the Scaffold content; the bottom padding keeps the
+                // last rows clear of the floating mini-player.
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 96.dp),
+            ) {
+                item {
+                    PlaylistHero(
+                        title = state.playlist?.name ?: "Playlist",
+                        songCount = state.songs.size,
+                        thumbs = state.songs.take(4).map { it.thumbnailUrl },
+                    )
                 }
-                Spacer(Modifier.height(4.dp))
-                // Collage header: first four covers in a 2x2 mosaic.
-                val thumbs = state.songs.take(4).map { it.thumbnailUrl }
-                Box(
-                    modifier = Modifier.fillMaxWidth().aspectRatio(4f / 3f)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (thumbs.isEmpty()) {
-                        Icon(
-                            MusicNoteIcon,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(56.dp),
-                        )
-                    } else if (thumbs.size == 1) {
-                        CollageArt(thumbs[0], Modifier.fillMaxSize())
-                    } else {
-                        Column(modifier = Modifier.fillMaxSize()) {
-                            thumbs.chunked(2).take(2).forEach { rowThumbs ->
-                                Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                                    rowThumbs.forEach { url ->
-                                        CollageArt(url, Modifier.weight(1f).fillMaxSize())
-                                    }
-                                    if (rowThumbs.size == 1) {
-                                        Box(
-                                            modifier = Modifier.weight(1f).fillMaxSize()
-                                                .background(MaterialTheme.colorScheme.surfaceVariant)
-                                        )
-                                    }
-                                }
+            item {
+                Column(Modifier.padding(horizontal = 20.dp)) {
+                    Spacer(Modifier.height(16.dp))
+                    if (state.songs.isNotEmpty()) {
+                        Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp)) {
+                            Button(onClick = { onPlayItems(state.items, 0) }) {
+                                Icon(Icons.Filled.PlayArrow, contentDescription = null)
+                                Spacer(Modifier.width(6.dp))
+                                Text("Play")
+                            }
+                            OutlinedButton(
+                                onClick = { onPlayShuffled(state.items.shuffled()) },
+                                enabled = state.songs.size > 1,
+                            ) {
+                                Icon(ShuffleIcon, contentDescription = null)
+                                Spacer(Modifier.width(6.dp))
+                                Text("Shuffle")
                             }
                         }
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = "Tap a song to play · Long-press and drag to reorder",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.height(12.dp))
                     }
-                }
-                Spacer(Modifier.height(16.dp))
-                Text(
-                    text = state.playlist?.name ?: "Playlist",
-                    style = MaterialTheme.typography.headlineMedium,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                val count = state.songs.size
-                Text(
-                    text = if (count == 1) "1 song" else "$count songs",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 3.dp),
-                )
-                Spacer(Modifier.height(16.dp))
-                if (state.songs.isNotEmpty()) {
-                    Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp)) {
-                        Button(onClick = { onPlayItems(state.items, 0) }) {
-                            Icon(Icons.Filled.PlayArrow, contentDescription = null)
-                            Spacer(Modifier.width(6.dp))
-                            Text("Play")
-                        }
-                        OutlinedButton(
-                            onClick = { onPlayShuffled(state.items.shuffled()) },
-                            enabled = state.songs.size > 1,
-                        ) {
-                            Icon(ShuffleIcon, contentDescription = null)
-                            Spacer(Modifier.width(6.dp))
-                            Text("Shuffle")
-                        }
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        text = "Tap a song to play · Long-press and drag to reorder",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(Modifier.height(12.dp))
                 }
             }
 
             if (!state.loaded) {
-                item { LoadingState("Loading playlist...") }
+                item {
+                    Box(Modifier.padding(horizontal = 20.dp)) { LoadingState("Loading playlist...") }
+                }
             } else if (state.songs.isEmpty()) {
                 item {
-                    EmptyState(
-                        message = "No songs yet.\nAdd songs from search, Home, or an artist page.",
-                        actionLabel = "Find songs",
-                        onAction = onFindSongs,
-                    )
+                    Box(Modifier.padding(horizontal = 20.dp)) {
+                        EmptyState(
+                            message = "No songs yet.\nAdd songs from search, Home, or an artist page.",
+                            actionLabel = "Find songs",
+                            onAction = onFindSongs,
+                        )
+                    }
                 }
             } else {
                 itemsIndexed(state.songs, key = { _, song -> song.songId }) { index, song ->
@@ -249,7 +210,7 @@ fun PlaylistDetailScreen(
                                 )
                             }
                             .clickable { onPlayItems(state.items, index) }
-                            .padding(horizontal = 4.dp),
+                            .padding(horizontal = 20.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Icon(
@@ -286,7 +247,25 @@ fun PlaylistDetailScreen(
                     }
                 }
             }
+            }
 
+            CollapsingTopBar(
+                title = state.playlist?.name ?: "Playlist",
+                collapsed = collapsed,
+                onBack = onBack,
+                modifier = Modifier.align(Alignment.TopStart),
+                trailing = {
+                    if (state.playlist != null) {
+                        IconButton(onClick = { showMenu = true }) {
+                            Icon(
+                                Icons.Filled.MoreVert,
+                                contentDescription = "Playlist options",
+                                tint = if (collapsed) MaterialTheme.colorScheme.onSurface else Color.White,
+                            )
+                        }
+                    }
+                },
+            )
         }
     }
 
@@ -348,6 +327,75 @@ fun PlaylistDetailScreen(
                 onDeleted()
             },
         )
+    }
+}
+
+/** Full-bleed playlist hero: collage artwork, scrim, title and count (top bar is an overlay). */
+@Composable
+private fun PlaylistHero(
+    title: String,
+    songCount: Int,
+    thumbs: List<String?>,
+) {
+    Box(
+        modifier = Modifier.fillMaxWidth().height(300.dp)
+            .background(MaterialTheme.colorScheme.surfaceVariant),
+    ) {
+        if (thumbs.isEmpty()) {
+            Icon(
+                MusicNoteIcon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.align(Alignment.Center).size(56.dp),
+            )
+        } else if (thumbs.size == 1) {
+            CollageArt(thumbs[0], Modifier.fillMaxSize())
+        } else {
+            Column(modifier = Modifier.fillMaxSize()) {
+                thumbs.chunked(2).take(2).forEach { rowThumbs ->
+                    Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                        rowThumbs.forEach { url -> CollageArt(url, Modifier.weight(1f).fillMaxSize()) }
+                        if (rowThumbs.size == 1) {
+                            Box(
+                                modifier = Modifier.weight(1f).fillMaxSize()
+                                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        // Fade the artwork into the page and keep the overlaid text legible.
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.verticalGradient(
+                    listOf(
+                        Color.Black.copy(alpha = 0.35f),
+                        Color.Transparent,
+                        Color.Black.copy(alpha = 0.45f),
+                        Color.Black.copy(alpha = 0.88f),
+                    )
+                )
+            )
+        )
+        Column(
+            modifier = Modifier.align(Alignment.BottomStart)
+                .padding(start = 20.dp, end = 20.dp, bottom = 20.dp),
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.headlineLarge,
+                color = Color.White,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = (if (songCount == 1) "1 song" else "$songCount songs") + " · By you",
+                style = MaterialTheme.typography.bodyMedium,
+                color = Color.White.copy(alpha = 0.78f),
+            )
+        }
     }
 }
 

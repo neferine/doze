@@ -49,6 +49,8 @@ class LibraryRepository(private val database: DozeDatabase) {
     val likedIds: Flow<List<String>> = database.likeDao().observeLikedIds()
     val likedSongs: Flow<List<SongEntity>> = database.likeDao().observeLikedSongs()
     val followedIds: Flow<List<String>> = database.followDao().observeFollowedIds()
+    val likedAlbumIds: Flow<List<String>> = database.likedAlbumDao().observeIds()
+    val likedAlbums: Flow<List<LikedAlbumEntity>> = database.likedAlbumDao().observeAll()
 
     fun playlistSongs(playlistId: Long): Flow<List<SongEntity>> =
         database.playlistDao().observeSongs(playlistId)
@@ -140,6 +142,26 @@ class LibraryRepository(private val database: DozeDatabase) {
         } else {
             upsertArtist(item)
             database.followDao().follow(FollowEntity(browseId, System.currentTimeMillis()))
+            true
+        }
+    }
+
+    /** Toggle a saved album; returns the new saved state. Display metadata is stored locally. */
+    suspend fun toggleAlbumLike(item: SongItem, currentlyLiked: Boolean): Boolean {
+        val browseId = item.browseId ?: return currentlyLiked
+        return if (currentlyLiked) {
+            database.likedAlbumDao().unlike(browseId)
+            false
+        } else {
+            database.likedAlbumDao().like(
+                LikedAlbumEntity(
+                    browseId = browseId,
+                    title = item.title,
+                    artistName = item.artist.ifBlank { null },
+                    thumbnailUrl = item.thumbnailUrl,
+                    likedAtMs = System.currentTimeMillis(),
+                )
+            )
             true
         }
     }

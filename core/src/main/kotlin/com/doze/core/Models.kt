@@ -117,6 +117,8 @@ data class PlayerResult(
     val lengthSeconds: Long?,
     val expiresInSeconds: Long?,
     val audioFormats: List<AudioFormat> = emptyList(),
+    /** Innertube persona that produced this response (e.g. VISIONOS, ANDROID). Diagnostics only. */
+    val clientName: String? = null,
 ) {
     val isPlayable: Boolean get() = status == "OK" && audioFormats.any { it.url != null }
     /** Absolute expiry for the url cache: now + expiresInSeconds (never store a bare duration). */
