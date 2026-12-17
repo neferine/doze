@@ -8,6 +8,11 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
+/**
+ * A1 taxonomy tests against real sanitized captures (search.json/browse.json) plus one clearly
+ * synthetic fixture (taxonomy-synthetic.json) for kinds the live captures lacked (Album, EP,
+ * official music video, Live). Proves non-music rows are excluded from default surfaces.
+ */
 class TaxonomyTest {
     private val json = Json { ignoreUnknownKeys = true }
 

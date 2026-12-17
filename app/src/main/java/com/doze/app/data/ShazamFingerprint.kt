@@ -8,6 +8,16 @@ import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.sin
 
+/**
+ * Shazam audio signature generator, ported from the open-source shazamio-core
+ * (Rust, MIT; itself following SongRec). The heavy lifting is Shazam's servers -
+ * the client only has to build the same signature the official apps send.
+ *
+ * Pipeline: 16 kHz mono PCM -> Hann-windowed 2048-sample frames every 128 samples
+ * -> power spectrum -> local maxima across frequency/time neighbourhoods inside
+ * four frequency bands -> peaks packed into the Shazam signature binary format
+ * (data URI, see [toDataUri]).
+ */
 object ShazamFingerprint {
     const val SAMPLE_RATE = 16_000
 
@@ -15,14 +25,10 @@ object ShazamFingerprint {
     private const val HOP_LENGTH = 128
     private const val BIN_COUNT = FRAME_LENGTH / 2 + 1
 
-    /**
-     * Frames kept by ring index; every lag below stays under it.
-     */
+    /** Frames kept by ring index; every lag below stays under it. */
     private const val HISTORY_LENGTH = 256
 
-    /**
-     * A frame is judged this many hops after it was computed.
-     */
+    /** A frame is judged this many hops after it was computed. */
     private const val PEAK_LAG = 45
     private const val REFERENCE_LAG = 48
 
@@ -34,7 +40,7 @@ object ShazamFingerprint {
     private const val LAST_PEAK_BIN = 1014
     private const val MIN_PEAK_POWER = 1.0f / 64.0f
 
-    // Refined_bin counts 1/64 of a bin; one bin is 8000/1024 Hz.
+    // refined_bin counts 1/64 of a bin; one bin is 8000/1024 Hz.
     private const val REFINED_BIN_HZ_NUMERATOR = 125
     private const val REFINED_BIN_HZ_DENOMINATOR = 1024
 
@@ -50,9 +56,7 @@ object ShazamFingerprint {
 
     private class Peak(val frame: Int, val magnitude: Int, val refinedBin: Int)
 
-    /**
-     * The signature for [samples] (16 kHz mono PCM16), without the data-URI prefix.
-     */
+    /** The signature for [samples] (16 kHz mono PCM16), without the data-URI prefix. */
     fun signature(samples: ShortArray): ByteArray {
         val peaksByBand = Array(4) { ArrayList<Peak>() }
         val window = FloatArray(FRAME_LENGTH) { i ->
@@ -102,6 +106,7 @@ object ShazamFingerprint {
         return encode(samples.size, peaksByBand)
     }
 
+    /** Full Shazam data URI (`data:audio/vnd.shazam.sig;base64,...`). */
     fun toDataUri(samples: ShortArray): String =
         DATA_URI_PREFIX + android.util.Base64.encodeToString(signature(samples), android.util.Base64.NO_WRAP)
 
@@ -224,9 +229,7 @@ object ShazamFingerprint {
         out.write((value shr 24 and 0xFF).toInt())
     }
 
-    /**
-     * In-place iterative radix-2 complex FFT (unnormalized, forward).
-     */
+    /** In-place iterative radix-2 complex FFT (unnormalized, forward). */
     private class Fft(private val n: Int) {
         private val cosTable = FloatArray(n / 2) { cos(2 * PI * it / n).toFloat() }
         private val sinTable = FloatArray(n / 2) { sin(2 * PI * it / n).toFloat() }

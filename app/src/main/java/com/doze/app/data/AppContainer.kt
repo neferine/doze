@@ -5,6 +5,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.doze.core.AudioQuality
@@ -18,6 +19,10 @@ import org.json.JSONObject
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "doze_prefs")
 
+/**
+ * Manual dependency container (no Hilt, per architecture). Holds the database,
+ * the innertube facade, and tiny DataStore-backed local stores (recent searches in M3).
+ */
 class AppContainer(private val appContext: Context) {
     val database: DozeDatabase by lazy { DozeDatabase.get(appContext) }
     val playEventDao: PlayEventDao by lazy { database.playEventDao() }
@@ -27,22 +32,20 @@ class AppContainer(private val appContext: Context) {
     val libraryRepository: LibraryRepository by lazy { LibraryRepository(database) }
     val youTube: YouTube by lazy { YouTube() }
 
+    /** Imports a playlist from a pasted Spotify/Deezer/YouTube Music link. */
     val playlistImporter: PlaylistImporter by lazy { PlaylistImporter(youTube) }
 
-    /**
-     * Local taste-based recommendations (Home "For you" shelf).
-     */
+    /** Local taste-based recommendations (Home "For you" shelf). */
     val recommendations: RecommendationEngine by lazy { RecommendationEngine(this) }
 
-    /**
-     * Synced lyrics: YouTube Music's own tab plus the community databases.
-     */
+    /** Synced lyrics: YouTube Music's own tab plus the community databases. */
     val lyrics: com.doze.core.lyrics.LyricsRepository by lazy {
         com.doze.core.lyrics.LyricsRepository(
             youTubeLyrics = { videoId -> youTube.lyrics(videoId) },
         )
     }
 
+    /** A5 downloads: own resolver instance is fine - StreamResolver caches are process-wide. */
     val downloader: com.doze.app.playback.Downloader by lazy {
         com.doze.app.playback.Downloader(
             appContext,
@@ -55,9 +58,7 @@ class AppContainer(private val appContext: Context) {
 
     private val recentSearchesKey = stringPreferencesKey("recent_searches")
 
-    /**
-     * Recent searches, newest first. Stored newline-joined (queries are single-line).
-     */
+    /** Recent searches, newest first. Stored newline-joined (queries are single-line). */
     suspend fun recentSearches(): List<String> {
         val raw = appContext.dataStore.data.first()[recentSearchesKey].orEmpty()
         return raw.split('\n').filter { it.isNotBlank() }
@@ -78,6 +79,7 @@ class AppContainer(private val appContext: Context) {
 
     private val notificationAskedKey = booleanPreferencesKey("notification_permission_asked")
 
+    /** Whether the notification permission has ever been asked (QA-05: ask once, at first play). */
     suspend fun notificationPermissionAsked(): Boolean =
         appContext.dataStore.data.first()[notificationAskedKey] ?: false
 
@@ -89,18 +91,14 @@ class AppContainer(private val appContext: Context) {
 
     private val onboardedKey = booleanPreferencesKey("onboarding_done")
 
-    /**
-     * First-launch boundary already seen?
-     */
+    /** First-launch boundary already seen? */
     suspend fun onboarded(): Boolean = appContext.dataStore.data.first()[onboardedKey] ?: false
 
     suspend fun setOnboarded() {
         appContext.dataStore.edit { it[onboardedKey] = true }
     }
 
-    /**
-     * Saved audio quality preference (Settings). Defaults to AUTO.
-     */
+    /** Saved audio quality preference (Settings). Defaults to AUTO. */
     suspend fun audioQuality(): AudioQuality =
         runCatching {
             AudioQuality.valueOf(appContext.dataStore.data.first()[audioQualityKey] ?: "AUTO")
@@ -109,18 +107,16 @@ class AppContainer(private val appContext: Context) {
     suspend fun setAudioQuality(quality: AudioQuality) {
         val previous = audioQuality()
         appContext.dataStore.edit { it[audioQualityKey] = quality.name }
-        // The disk stream cache is keyed per song, not per format: cached chunks of the old quality would be
-        // spliced into streams of the new one (audible noise).
+        // The disk stream cache is keyed per song, not per format: cached chunks of the
+        // old quality would be spliced into streams of the new one (audible noise).
         if (previous != quality) com.doze.app.playback.PlayerCacheHolder.evictAll()
     }
 
-    // New key on purpose: the old key held top search results; this holds songs actually clicked/played
-    // from search, which is what the overlay must show now.
+    // New key on purpose: the old key held top search results; this holds songs actually
+    // clicked/played from search, which is what the overlay must show now.
     private val previousSongsKey = stringPreferencesKey("played_from_search_songs_json")
 
-    /**
-     * Songs the user actually clicked/played from previous searches (compact search overlay).
-     */
+    /** Songs the user actually clicked/played from previous searches (compact search overlay). */
     suspend fun previousSongs(): List<SongItem> {
         val raw = appContext.dataStore.data.first()[previousSongsKey].orEmpty()
         if (raw.isBlank()) return emptyList()
@@ -134,11 +130,15 @@ class AppContainer(private val appContext: Context) {
                     subtitle = obj.optString("subtitle"),
                     durationText = obj.optString("durationText").ifBlank { null },
                     thumbnailUrl = obj.optString("thumbnailUrl").ifBlank { null },
-                    // Kind persisted when present; older saves classify from the subtitle fallback.
+                    // A1: kind persisted when present; older saves classify from the subtitle fallback.
                     kind = runCatching { ItemKind.valueOf(obj.optString("kind")) }.getOrDefault(ItemKind.UNKNOWN),
                 )
             }
         }.getOrDefault(emptyList())
+    }
+
+    suspend fun clearPreviousSongs() {
+        appContext.dataStore.edit { it.remove(previousSongsKey) }
     }
 
     suspend fun savePreviousSongs(songs: List<SongItem>) {
@@ -157,9 +157,11 @@ class AppContainer(private val appContext: Context) {
         appContext.dataStore.edit { it[previousSongsKey] = array.toString() }
     }
 
-    /**
-     * Queue snapshot: songs in order, current index and playback position.
-     */
+    // ---- Player queue persistence (A3) ----
+    // The queue itself lives in the media session's timeline; this on-disk copy is only
+    // read when the process died and a fresh service starts with an empty player.
+
+    /** Queue snapshot: songs in order, current index and playback position. */
     data class SavedQueue(val songs: List<SongItem>, val index: Int, val positionMs: Long)
 
     private val queueKey = stringPreferencesKey("player_queue_json")
@@ -220,5 +222,31 @@ class AppContainer(private val appContext: Context) {
 
     suspend fun clearSavedQueue() {
         appContext.dataStore.edit { it.remove(queueKey) }
+    }
+
+    // ---- In-app updater (GitHub Releases) ----
+
+    private val lastUpdateCheckKey = longPreferencesKey("last_update_check_ms")
+    private val dismissedUpdateVersionKey = stringPreferencesKey("dismissed_update_version")
+
+    /** Minimum gap between automatic release checks (6 hours). */
+    private val updateCheckIntervalMs = 6 * 60 * 60 * 1000L
+
+    /** True when the automatic check is due (first run or the interval elapsed). */
+    suspend fun shouldCheckForUpdates(): Boolean {
+        val last = appContext.dataStore.data.first()[lastUpdateCheckKey] ?: 0L
+        return last <= 0L || System.currentTimeMillis() - last >= updateCheckIntervalMs
+    }
+
+    suspend fun markUpdateChecked() {
+        appContext.dataStore.edit { it[lastUpdateCheckKey] = System.currentTimeMillis() }
+    }
+
+    /** Release the user chose "Not now" on - not re-prompted until a newer one ships. */
+    suspend fun dismissedUpdateVersion(): String? =
+        appContext.dataStore.data.first()[dismissedUpdateVersionKey]
+
+    suspend fun setDismissedUpdateVersion(version: String) {
+        appContext.dataStore.edit { it[dismissedUpdateVersionKey] = version }
     }
 }

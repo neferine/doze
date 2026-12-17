@@ -16,6 +16,7 @@ data class CategoryUiState(
     val page: BrowsePage? = null,
 )
 
+/** Category browse state (A2): loads the mood/genre browse page by browseId + params. */
 class CategoryViewModel(
     private val container: AppContainer,
     private val seed: CategoryItem,

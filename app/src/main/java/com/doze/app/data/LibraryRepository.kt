@@ -5,9 +5,7 @@ import com.doze.core.SongItem
 import com.doze.core.classifiedKind
 import kotlinx.coroutines.flow.Flow
 
-/**
- * Map a catalogue row to its songs-table entity (artist display name prefers linked refs).
- */
+/** Map a catalogue row to its songs-table entity (artist display name prefers linked refs). */
 fun SongItem.toSongEntity(nowMs: Long = System.currentTimeMillis()): SongEntity = SongEntity(
     songId = id,
     title = title,
@@ -19,9 +17,7 @@ fun SongItem.toSongEntity(nowMs: Long = System.currentTimeMillis()): SongEntity 
     updatedAtMs = nowMs,
 )
 
-/**
- * Map a stored song row back to a playable SongItem (kind SONG; subtitle carries the artist).
- */
+/** Map a stored song row back to a playable SongItem (kind SONG; subtitle carries the artist). */
 fun SongEntity.toSongItem(): SongItem = SongItem(
     id = songId,
     title = title,
@@ -41,6 +37,12 @@ fun SongEntity.toSongItem(): SongItem = SongItem(
     albumRef = albumTitle?.let { com.doze.core.AlbumRef(it, albumBrowseId) },
 )
 
+/**
+ * A2 local-library operations over Room v2: song cataloguing from catalogue rows, local
+ * playlists (create/rename/delete/add/remove/reorder), likes, and artist follows.
+ * All writes are local-only and offline-safe; callers upsert songs before referencing them
+ * (foreign keys playlist_songs/likes → songs).
+ */
 class LibraryRepository(private val database: DozeDatabase) {
     val playlists: Flow<List<PlaylistWithCount>> = database.playlistDao().observePlaylists()
     val playlistPreviews: Flow<List<PlaylistPreviewThumb>> = database.playlistDao().observePreviewThumbs()
@@ -54,9 +56,7 @@ class LibraryRepository(private val database: DozeDatabase) {
     fun playlist(playlistId: Long): Flow<PlaylistEntity?> =
         database.playlistDao().observePlaylist(playlistId)
 
-    /**
-     * Catalogue a song row plus its linked artists/album (no-op for non-song rows without an id).
-     */
+    /** Catalogue a song row plus its linked artists/album (no-op for non-song rows without an id). */
     suspend fun upsertSong(item: SongItem) {
         if (item.id.isBlank()) return
         val now = System.currentTimeMillis()
@@ -80,9 +80,7 @@ class LibraryRepository(private val database: DozeDatabase) {
         }
     }
 
-    /**
-     * Catalogue an artist row (for follows) and link any artist refs it carries.
-     */
+    /** Catalogue an artist row (for follows) and link any artist refs it carries. */
     suspend fun upsertArtist(item: SongItem) {
         val browseId = item.browseId ?: return
         val now = System.currentTimeMillis()
@@ -102,9 +100,7 @@ class LibraryRepository(private val database: DozeDatabase) {
         database.playlistDao().delete(playlistId)
     }
 
-    /**
-     * Catalogue the song, then append it to the playlist (ignored if already present).
-     */
+    /** Catalogue the song, then append it to the playlist (ignored if already present). */
     suspend fun addToPlaylist(playlistId: Long, item: SongItem) {
         if (item.id.isBlank()) return
         upsertSong(item)
@@ -122,9 +118,7 @@ class LibraryRepository(private val database: DozeDatabase) {
         database.playlistDao().move(playlistId, fromPosition, toPosition, System.currentTimeMillis())
     }
 
-    /**
-     * Toggle like state; returns the new liked state. The song is catalogued first (FK).
-     */
+    /** Toggle like state; returns the new liked state. The song is catalogued first (FK). */
     suspend fun toggleLike(item: SongItem, currentlyLiked: Boolean): Boolean {
         if (item.id.isBlank()) return currentlyLiked
         return if (currentlyLiked) {
@@ -137,9 +131,7 @@ class LibraryRepository(private val database: DozeDatabase) {
         }
     }
 
-    /**
-     * Toggle artist follow state; returns the new followed state.
-     */
+    /** Toggle artist follow state; returns the new followed state. */
     suspend fun toggleFollow(item: SongItem, currentlyFollowed: Boolean): Boolean {
         val browseId = item.browseId ?: return currentlyFollowed
         return if (currentlyFollowed) {
@@ -152,8 +144,6 @@ class LibraryRepository(private val database: DozeDatabase) {
         }
     }
 
-    /**
-     * Kind helper for UI surfaces (keeps classifier imports in one place).
-     */
+    /** Kind helper for UI surfaces (keeps classifier imports in one place). */
     fun kindOf(item: SongItem): ItemKind = item.classifiedKind
 }

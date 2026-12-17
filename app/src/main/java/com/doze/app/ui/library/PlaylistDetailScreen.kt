@@ -74,6 +74,10 @@ import com.doze.core.SongItem
 import com.doze.core.highResArtworkUrl
 import kotlin.math.roundToInt
 
+/**
+ * Local playlist detail (A2): Deezer-style collage header (first four covers), name with rename,
+ * Play/Shuffle actions, and long-press drag-reorderable track rows with remove. Delete is two-tap.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PlaylistDetailScreen(
@@ -111,8 +115,8 @@ fun PlaylistDetailScreen(
         modifier = Modifier.fillMaxSize(),
     ) {
         LazyColumn(
-            // Insets come from the Scaffold content; the bottom padding keeps the last rows clear of the floating
-            // mini-player.
+            // Insets come from the Scaffold content; the bottom padding keeps the
+            // last rows clear of the floating mini-player.
             modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp),
             contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 96.dp),
         ) {
@@ -314,6 +318,7 @@ fun PlaylistDetailScreen(
         )
     }
 
+    // Overflow actions (Deezer pattern): edit, add songs, download, delete.
     if (showMenu) {
         ModalBottomSheet(
             onDismissRequest = { showMenu = false },
@@ -346,6 +351,7 @@ fun PlaylistDetailScreen(
     }
 }
 
+/** Deezer-style actions sheet opened from the header overflow. */
 @Composable
 private fun PlaylistActionsSheet(
     name: String,
@@ -389,9 +395,7 @@ private fun PlaylistActionsSheet(
     }
 }
 
-/**
- * One tappable row in the playlist actions sheet.
- */
+/** One tappable row in the playlist actions sheet. */
 @Composable
 private fun SheetAction(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
@@ -414,9 +418,7 @@ private fun SheetAction(
     }
 }
 
-/**
- * One collage cell with sharp-variant attempt and plain fallback.
- */
+/** One collage cell with sharp-variant attempt and plain fallback. */
 @Composable
 private fun CollageArt(url: String?, modifier: Modifier = Modifier) {
     if (url.isNullOrBlank()) {

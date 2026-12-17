@@ -24,6 +24,10 @@ import com.doze.core.SongItem
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
+/**
+ * "Add to playlist" picker (A2): lists local playlists (tap adds the song, cataloguing it first),
+ * or creates a new playlist and adds the song to it. Reports via [onAdded] for the floater.
+ */
 @Composable
 fun AddToPlaylistDialog(
     container: AppContainer,

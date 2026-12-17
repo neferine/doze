@@ -16,6 +16,13 @@ import java.util.TimeZone
 import java.util.UUID
 import kotlin.coroutines.coroutineContext
 
+/**
+ * "What's playing?" - records a 12 second window from the mic (the window Shazam's
+ * own clients send), builds the Shazam audio signature locally
+ * ([ShazamFingerprint]) and asks Shazam's public discovery endpoint, the same
+ * reverse-engineered route open-source clients like ShazamIO and SongRec use.
+ * No API key or account needed.
+ */
 class SongIdentifier(private val context: Context) {
 
     data class Match(
@@ -31,13 +38,11 @@ class SongIdentifier(private val context: Context) {
     }
 
     companion object {
-
+        /** Shazam's client window; 15 s or more returns no matches at all. */
         const val WINDOW_SECONDS = 12
     }
 
-    /**
-     * Record [seconds] of audio and identify it.
-     */
+    /** Record [seconds] of audio and identify it. */
     suspend fun identify(seconds: Int = WINDOW_SECONDS): Result {
         if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) !=
             PackageManager.PERMISSION_GRANTED
@@ -59,9 +64,7 @@ class SongIdentifier(private val context: Context) {
         }
     }
 
-    /**
-     * 16 kHz mono PCM16 capture; stops early when the coroutine is cancelled.
-     */
+    /** 16 kHz mono PCM16 capture; stops early when the coroutine is cancelled. */
     private suspend fun record(seconds: Int): ByteArray? {
         val sampleRate = ShazamFingerprint.SAMPLE_RATE
         val minBuffer = AudioRecord.getMinBufferSize(
@@ -94,6 +97,7 @@ class SongIdentifier(private val context: Context) {
         return out
     }
 
+    /** POST the signature as Shazam's discovery v5 request and parse the matched track. */
     private fun recognize(signatureUri: String, sampleCount: Int): Result {
         val uuid1 = UUID.randomUUID().toString().uppercase()
         val uuid2 = UUID.randomUUID().toString().uppercase()

@@ -70,6 +70,13 @@ import com.doze.app.ui.components.blockTouchesBehind
 import com.doze.core.SongItem
 import com.doze.core.highResArtworkUrl
 
+/**
+ * Artist page, Deezer-style: tall hero artwork with the name over it, an action row
+ * (heart = follow, share, big shuffle), then latest release, top tracks, albums,
+ * singles & EPs, playlists and similar artists. Scrolling collapses the hero into a
+ * top bar with back, the artist name and an overflow menu.
+ * Only music surfaces are shown (no tours/merch).
+ */
 @Composable
 fun ArtistScreen(
     container: AppContainer,
@@ -251,9 +258,7 @@ fun ArtistScreen(
     }
 }
 
-/**
- * Tall full-bleed artwork with a scrim, name and audience at the bottom.
- */
+/** Tall full-bleed artwork with a scrim, name and audience at the bottom. */
 @Composable
 private fun Hero(hero: SongItem, seed: SongItem) {
     val heroUrl = hero.thumbnailUrl?.takeIf { it.isNotBlank() }
@@ -311,6 +316,7 @@ private fun Hero(hero: SongItem, seed: SongItem) {
     }
 }
 
+/** Heart (follow) · share · big shuffle, directly under the hero (Deezer layout). */
 @Composable
 private fun ActionRow(
     followed: Boolean,
@@ -356,9 +362,7 @@ private fun ActionRow(
     }
 }
 
-/**
- * Wide "latest release" banner: artwork, name, artist, play.
- */
+/** Wide "latest release" banner: artwork, name, artist, play. */
 @Composable
 private fun LatestRelease(album: SongItem, onOpen: () -> Unit, onPlay: () -> Unit) {
     Column(Modifier.padding(horizontal = 20.dp)) {
@@ -399,9 +403,7 @@ private fun LatestRelease(album: SongItem, onOpen: () -> Unit, onPlay: () -> Uni
     }
 }
 
-/**
- * Section heading with an optional text action ("View all").
- */
+/** Section heading with an optional text action ("View all"). */
 @Composable
 private fun SectionTitle(title: String, action: String? = null, onAction: (() -> Unit)? = null) {
     Row(
@@ -415,9 +417,7 @@ private fun SectionTitle(title: String, action: String? = null, onAction: (() ->
     }
 }
 
-/**
- * Horizontal square cards (albums, singles, playlists).
- */
+/** Horizontal square cards (albums, singles, playlists). */
 @Composable
 private fun MediaRow(items: List<SongItem>, onClick: (SongItem) -> Unit) {
     LazyRow(
@@ -453,9 +453,7 @@ private fun MediaRow(items: List<SongItem>, onClick: (SongItem) -> Unit) {
     }
 }
 
-/**
- * Similar artists as circular avatars with one metric line.
- */
+/** Similar artists as circular avatars with one metric line. */
 @Composable
 private fun RelatedRow(items: List<SongItem>, onClick: (SongItem) -> Unit) {
     LazyRow(

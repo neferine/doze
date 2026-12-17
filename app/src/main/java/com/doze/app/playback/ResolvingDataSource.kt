@@ -12,15 +12,19 @@ import com.doze.app.BuildConfig
 import java.io.IOException
 
 /**
- * Intercepts fake songId URIs (MediaItems use `uri = songId`) and streams the resolved googlevideo URL
- * in SMALL FINITE RANGE WINDOWS, stitching them into one logical stream.
+ * Intercepts fake songId URIs (MediaItems use `uri = songId`) and streams the resolved
+ * googlevideo URL in SMALL FINITE RANGE WINDOWS, stitching them into one logical stream.
+ *
+ * Why windows (phone + PC verified 2026-12-15, see docs/TROUBLESHOOTING.md):
+ * open-ended Range, no Range, full-file finite Range, and the `&range=` query suffix alone
+ * all return HTTP 403 from googlevideo, while small finite windows (e.g. 256KB) return 206
+ * for every format/User-Agent tested. ExoPlayer reads sequentially, so this stitches windows
+ * transparently; seeks reopen at the target position with a fresh window.
  */
 class ResolvingDataSource(
     private val upstreamFactory: DefaultHttpDataSource.Factory,
     private val resolver: StreamResolver,
-    /**
-     * Downloaded audio file for a song id, if any: served locally instead of streaming.
-     */
+    /** Downloaded audio file for a song id, if any: served locally instead of streaming. */
     private val localFileProvider: (String) -> java.io.File? = { null },
 ) : HttpDataSource {
 
@@ -52,7 +56,7 @@ class ResolvingDataSource(
             currentSongId = songId
             val local = localFileProvider(songId)
             if (local != null) {
-                // Downloaded - play straight from disk (works offline).
+                // A5: downloaded - play straight from disk (works offline).
                 localFile = local
                 streamUrl = Uri.fromFile(local)
                 position = dataSpec.position
@@ -76,9 +80,7 @@ class ResolvingDataSource(
         }
     }
 
-    /**
-     * Open the downloaded file at [position] (synchronous local read, no windows).
-     */
+    /** Open the downloaded file at [position] (synchronous local read, no windows). */
     private fun openLocal(template: DataSpec) {
         val file = localFile ?: throw IOException("No local file for this song.")
         val source = FileDataSource()
@@ -139,6 +141,15 @@ class ResolvingDataSource(
 
     /**
      * Open a [WINDOW_SIZE] finite-range window at [position]. Returns false at/after limit.
+     *
+     * Skip/seek failure mode (user report + QA-03): every skip or seek closes the
+     * stream and opens a fresh window from a resolved googlevideo URL, and the
+     * server intermittently rejects a window with 403 (expired URL, or a URL tied
+     * to the persona/format that resolved it). Retrying with the *same* URL (or a
+     * cached one) fails identically and ExoPlayer lands in terminal ERROR —
+     * playback "stops" until the user presses Play again (which re-prepares).
+     * So per window: up to [MAX_WINDOW_ATTEMPTS] attempts, each time evicting the
+     * cached URL and re-resolving from scratch before giving up.
      */
     private fun openWindow(template: DataSpec): Boolean {
         if (limit != UNSET_LONG && position >= limit) return false
@@ -171,8 +182,9 @@ class ResolvingDataSource(
                 // 416: requested range starts at/after the end of the file.
                 if (e.responseCode == 416) return false
                 val songId = currentSongId
-                // 403/410 mid-stream means this URL stopped serving at this offset (OTF-segmented hosts only serve the
-                // first segment over plain HTTP). Retry once with a freshly resolved URL, then give up: retrying the
+                // 403/410 mid-stream means this URL stopped serving at this offset
+                // (OTF-segmented hosts only serve the first segment over plain HTTP).
+                // Retry once with a freshly resolved URL, then give up: retrying the
                 // same capped host just stalls playback for seconds per window.
                 if ((e.responseCode == 403 || e.responseCode == 410) &&
                     attempt < MAX_WINDOW_ATTEMPTS - 1 && songId != null
@@ -180,8 +192,8 @@ class ResolvingDataSource(
                     attempt++
                     StreamResolver.evict(songId)
                     val fresh = resolver.resolveStreamBlocking(songId).format
-                    // Never splice a different format into the open stream: switching codec/bitrate mid-song decodes as
-                    // noise from here on.
+                    // Never splice a different format into the open stream: switching
+                    // codec/bitrate mid-song decodes as noise from here on.
                     if (fresh.itag != currentItag) throw e
                     streamUrl = Uri.parse(fresh.url ?: throw e)
                     if (limit == UNSET_LONG) fresh.contentLength?.let { limit = it }
@@ -212,10 +224,11 @@ class ResolvingDataSource(
     }
 
     /**
-     * Boundary instrumentation (debug builds only, no URLs logged): per song+itag, tracks the last
-     * window-start that succeeded and the first that failed — the segment boundary lies in (lastOk,
-     * firstFail]. This is the data a future DASH-manifest generator needs, and it proves in logcat exactly
-     * where plain range windows stop being accepted per format.
+     * Boundary instrumentation (debug builds only, no URLs logged): per
+     * song+itag, tracks the last window-start that succeeded and the first that
+     * failed — the segment boundary lies in (lastOk, firstFail]. This is the
+     * data a future DASH-manifest generator needs, and it proves in logcat
+     * exactly where plain range windows stop being accepted per format.
      */
     private fun recordBoundary(ok: Boolean, pos: Long) {
         val key = "${currentSongId ?: "?"}|$currentItag"
@@ -245,29 +258,21 @@ class ResolvingDataSource(
     }
 
     companion object {
-
+        /** 256KB windows are safely under the server's accepted finite-range size (PC-verified). */
         const val WINDOW_SIZE = 256 * 1024L
         const val UNSET_LONG = -1L
-        /**
-         * Attempts per window before surfacing the error (plain, then one fresh resolve).
-         */
+        /** Attempts per window before surfacing the error (plain, then one fresh resolve). */
         const val MAX_WINDOW_ATTEMPTS = 2
 
-        /**
-         * Per "songId|itag" -> [lastOkStart, firstFailStart] boundary tracking.
-         */
+        /** Per "songId|itag" -> [lastOkStart, firstFailStart] boundary tracking. */
         private val boundaries = mutableMapOf<String, LongArray>()
     }
 }
 
-/**
- * Factory creating [ResolvingDataSource]s over Media3's DefaultHttpDataSource.
- */
+/** Factory creating [ResolvingDataSource]s over Media3's DefaultHttpDataSource. */
 class ResolvingDataSourceFactory(
     private val resolver: StreamResolver,
-    /**
-     * Downloaded audio file for a song id, if any (served locally instead of streaming).
-     */
+    /** Downloaded audio file for a song id, if any (served locally instead of streaming). */
     private val localFileProvider: (String) -> java.io.File? = { null },
 ) : HttpDataSource.Factory {
     private var defaultRequestProperties: Map<String, String> = emptyMap()

@@ -18,9 +18,12 @@ import kotlinx.coroutines.launch
 import java.io.File
 
 /**
- * The audio file lives in `filesDir/streams/<songId>.<webm|m4a>`; `downloads` in Room indexes it for
- * the Downloads list. Playback goes through the same fake-URI resolver, which serves the local file
- * when it exists (see ResolvingDataSource), so a download also keeps working offline.
+ * A5 downloads: fetch a song's full stream once and keep it on disk.
+ *
+ * The audio file lives in `filesDir/streams/<songId>.<webm|m4a>`; `downloads` in Room
+ * indexes it for the Downloads list. Playback goes through the same fake-URI resolver,
+ * which serves the local file when it exists (see ResolvingDataSource), so a download
+ * also keeps working offline.
  */
 class Downloader(
     private val context: Context,
@@ -29,21 +32,15 @@ class Downloader(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    /**
-     * Song ids currently downloading (UI can show a spinner).
-     */
+    /** Song ids currently downloading (UI can show a spinner). */
     private val _inFlight = MutableStateFlow<Set<String>>(emptySet())
     val inFlight: StateFlow<Set<String>> = _inFlight
 
-    /**
-     * Short user-facing result messages ("Downloaded X", "Download failed: X").
-     */
+    /** Short user-facing result messages ("Downloaded X", "Download failed: X"). */
     private val _events = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val events: SharedFlow<String> = _events
 
-    /**
-     * Start downloading [song] (no-op when already downloading).
-     */
+    /** Start downloading [song] (no-op when already downloading). */
     fun download(song: SongItem) {
         if (song.id.isBlank() || _inFlight.value.contains(song.id)) return
         val existing = localFile(context, song.id)
@@ -95,9 +92,7 @@ class Downloader(
         }
     }
 
-    /**
-     * Catalogue the song and write the downloads index row for [file].
-     */
+    /** Catalogue the song and write the downloads index row for [file]. */
     private suspend fun indexDownload(song: SongItem, file: File, bytes: Long, mimeType: String) {
         database.songDao().upsert(
             SongEntity(
@@ -120,9 +115,7 @@ class Downloader(
         )
     }
 
-    /**
-     * Delete one download's file and index row.
-     */
+    /** Delete one download's file and index row. */
     fun remove(songId: String) {
         scope.launch {
             runCatching {
@@ -133,14 +126,10 @@ class Downloader(
     }
 
     companion object {
-        /**
-         * Directory holding downloaded audio files.
-         */
+        /** Directory holding downloaded audio files. */
         fun streamsDir(context: Context): File = File(context.filesDir, "streams")
 
-        /**
-         * Local audio file for [songId], if downloaded (either container extension).
-         */
+        /** Local audio file for [songId], if downloaded (either container extension). */
         fun localFile(context: Context, songId: String): File? =
             listOf("webm", "m4a")
                 .map { File(streamsDir(context), "$songId.$it") }

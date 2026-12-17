@@ -26,6 +26,17 @@ import com.doze.app.ui.components.ArtworkImage
 import com.doze.app.ui.components.formatDurationMs
 import com.doze.core.SongItem
 
+/**
+ * Search overlay content (inline redesign). The current tab stays composed underneath;
+ * this panel sits directly below the header search field.
+ * - Query empty: songs actually played from previous searches (no headers, no recent
+ *   search keywords). No "Show more" on a blank query (QA-13.5/6).
+ * - While typing: live matching TRACKS plus a pinned top Artist row (QA-13.3);
+ *   failures say offline honestly instead of "no results" (QA-31).
+ * - Show more: expands to the full results section below the header. Typing a new
+ *   query while expanded collapses back here so the panel always reflects the
+ *   current text (QA-13.4).
+ */
 @Composable
 fun SearchOverlay(
     viewModel: SearchViewModel,
@@ -41,7 +52,8 @@ fun SearchOverlay(
 ) {
     val state = viewModel.state
     if (expanded) {
-
+        // QA-13.4: typing after a submit collapses to the live compact panel
+        // instead of leaving stale submitted results under new text.
         LaunchedEffect(state.query, state.submittedQuery, state.searched) {
             if (state.searched && state.query.isNotBlank() &&
                 state.query.trim() != state.submittedQuery
@@ -72,12 +84,32 @@ fun SearchOverlay(
                         modifier = Modifier.padding(vertical = 16.dp, horizontal = 4.dp),
                     )
                 } else {
-                    LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 380.dp)) {
-                        val previous = state.previousSongs
-                        itemsIndexed(previous.take(5)) { index, item ->
-                            CompactSongRow(item = item) {
-                                onPlayItems(previous, index)
-                                onCloseSearch()
+                    Column {
+                        Row(
+                            modifier = Modifier.fillMaxWidth()
+                                .padding(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "Recently played",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(
+                                onClick = { viewModel.clearPreviousSongs() },
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                                    horizontal = 8.dp,
+                                ),
+                            ) { Text("Clear") }
+                        }
+                        LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 380.dp)) {
+                            val previous = state.previousSongs
+                            itemsIndexed(previous.take(5)) { index, item ->
+                                CompactSongRow(item = item) {
+                                    onPlayItems(previous, index)
+                                    onCloseSearch()
+                                }
                             }
                         }
                     }
@@ -122,7 +154,7 @@ fun SearchOverlay(
 
             else -> {
                 Text(
-                    // Offline failures are labelled offline, not zero results.
+                    // QA-31: offline failures are labelled offline, not zero results.
                     text = if (state.liveFailed) {
                         "You're offline — search unavailable."
                     } else {
@@ -137,6 +169,7 @@ fun SearchOverlay(
     }
 }
 
+/** Pinned top-artist row in the live panel (QA-13.3): one tap to the artist page. */
 @Composable
 private fun ArtistPinRow(artist: SongItem, onClick: () -> Unit) {
     Row(
@@ -167,17 +200,17 @@ private fun ArtistPinRow(artist: SongItem, onClick: () -> Unit) {
     }
 }
 
-/**
- * Compact artwork row used in the overlay panel (no overflow menu, no borders).
- */
+/** Compact artwork row used in the overlay panel (no overflow menu, no borders). */
 @Composable
 private fun CompactSongRow(item: SongItem, showDuration: Boolean = true, onClick: () -> Unit) {
     val durationLabel = item.durationMs?.let { formatDurationMs(it) }
         ?: item.durationText?.takeIf { it.matches(Regex("""\d+:\d{2}(:\d{2})?""")) }
     Row(
-
+        // 8dp vertical padding: comfortable rhythm between rows (44dp artwork keeps
+        // the touch target well above 48dp). The panel height math in DozeApp uses
+        // SearchPanelRowHeight and must match this.
         modifier = Modifier.fillMaxWidth().clickable { onClick() }
-            .padding(start = 4.dp, end = 4.dp, top = 1.dp, bottom = 1.dp),
+            .padding(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         ArtworkImage(item.thumbnailUrl, 44.dp)

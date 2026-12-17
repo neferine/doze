@@ -75,30 +75,36 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.doze.core.ItemKind
 import com.doze.core.SongItem
+import com.doze.core.classifiedKind
 
 /**
- * Required inset handling for every screen/overlay (DESIGN_SYSTEM principle 1): backgrounds may bleed
- * behind system bars, content must not. Use on the outermost content column of any full-screen
- * surface, especially overlays outside the Scaffold.
+ * Required inset handling for every screen/overlay (DESIGN_SYSTEM principle 1):
+ * backgrounds may bleed behind system bars, content must not. Use on the outermost
+ * content column of any full-screen surface, especially overlays outside the Scaffold.
  */
 fun Modifier.screenInsets(): Modifier = this.statusBarsPadding().navigationBarsPadding()
 
 /**
- * Swallows pointer input that no child handled, so taps on empty space in an overlay (player, search
- * panel, detail pages) can't reach the content underneath. Only taps are consumed: having a pointer
- * input node here already stops hit testing from falling through to the siblings behind, while
- * consuming every unconsumed move (the previous implementation) cancelled scroll/drag gestures inside
- * the overlay - during touch-slop detection Compose's drag detector waits for the Final pass and
+ * Swallows pointer input that no child handled, so taps on empty space in an
+ * overlay (player, search panel, detail pages) can't reach the content underneath.
+ * Only taps are consumed: having a pointer input node here already stops hit
+ * testing from falling through to the siblings behind, while consuming every
+ * unconsumed move (the previous implementation) cancelled scroll/drag gestures
+ * inside the overlay - during touch-slop detection Compose's drag detector
+ * waits for the Final pass and aborts when the move was consumed on Main
+ * (see DragGestureDetector.awaitPointerSlopOrCancellation). That made swipes on
+ * detail pages (artist albums, album track list, seek bar) randomly dead.
  */
 fun Modifier.blockTouchesBehind(): Modifier = this.pointerInput(Unit) {
     detectTapGestures { }
 }
 
 /**
- * Right-edge fade for horizontal shelves so peeking items fade into the background instead of being
- * guillotined mid-glyph at the screen edge. Pass the surface color the shelf sits on (usually
- * colorScheme.background).
+ * QA-27: right-edge fade for horizontal shelves so peeking items fade into the
+ * background instead of being guillotined mid-glyph at the screen edge.
+ * Pass the surface color the shelf sits on (usually colorScheme.background).
  */
 fun Modifier.shelfEdgeFade(fadeColor: Color, fadeWidth: Dp = 56.dp): Modifier =
     drawWithContent {
@@ -117,6 +123,11 @@ fun Modifier.shelfEdgeFade(fadeColor: Color, fadeWidth: Dp = 56.dp): Modifier =
         }
     }
 
+/**
+ * Icon button with unmissable press feedback: it squashes to 88% while pressed and shows
+ * a ripple. Bare icons on dark backgrounds read as "not clickable" (user feedback), so
+ * player-style buttons should use this (optionally with a circular surface behind the icon).
+ */
 @Composable
 fun PressableIconButton(
     icon: ImageVector,
@@ -154,9 +165,11 @@ fun PressableIconButton(
 }
 
 /**
- * The one like affordance everywhere (mini-player, full player, song rows): a hollow white heart when
- * not liked, a filled teal heart when liked. Pressing squashes it (via [PressableIconButton]); liking
- * pops it with a spring bounce, unliking dips it briefly.
+ * The one like affordance everywhere (mini-player, full player, song rows):
+ * a hollow white heart when not liked, a filled teal heart when liked.
+ * Pressing squashes it (via [PressableIconButton]); liking pops it with a spring
+ * bounce, unliking dips it briefly. The pop only plays on an actual state flip,
+ * not when an already-liked surface first composes.
  */
 @Composable
 fun LikeButton(
@@ -192,6 +205,11 @@ fun LikeButton(
     )
 }
 
+/**
+ * Now-playing state for row indicators (QA-33), provided once at the app root.
+ * Lets every SongRow highlight the loaded track and turn its round button into
+ * a true play/pause toggle without plumbing playback state through every screen.
+ */
 data class NowPlayingInfo(
     val songId: String? = null,
     val isPlaying: Boolean = false,
@@ -201,9 +219,9 @@ data class NowPlayingInfo(
 val LocalNowPlayingInfo = compositionLocalOf { NowPlayingInfo() }
 
 /**
- * The one yes/no confirmation for anything destructive: deleting, clearing, removing. Question, one
- * short line saying what will actually happen, and a No / Yes pair - the same wording and button order
- * on every screen.
+ * The one yes/no confirmation for anything destructive: deleting, clearing,
+ * removing. Question, one short line saying what will actually happen, and a
+ * No / Yes pair - the same wording and button order on every screen.
  */
 @Composable
 fun ConfirmDialog(
@@ -265,6 +283,11 @@ fun ConfirmDialog(
     }
 }
 
+/**
+ * The one back affordance (QA-23): 44dp for every surface. [onArtwork] selects
+ * the translucent-on-artwork variant (heroes/player); on plain backgrounds the
+ * arrow stands bare - no chip, no border - separated by spacing alone.
+ */
 @Composable
 fun BackButton(
     onClick: () -> Unit,
@@ -283,9 +306,7 @@ fun BackButton(
     )
 }
 
-/**
- * Artwork image with a plain placeholder box and crossfade. No emoji anywhere in UI text.
- */
+/** Artwork image with a plain placeholder box and crossfade. No emoji anywhere in UI text. */
 @Composable
 fun ArtworkImage(url: String?, size: Dp, modifier: Modifier = Modifier) {
     val shape = RoundedCornerShape(16.dp)
@@ -314,8 +335,8 @@ fun ArtworkImage(url: String?, size: Dp, modifier: Modifier = Modifier) {
 }
 
 /**
- * Borderless pill selector: selected = teal-to-cyan gradient (accent), unselected = soft teal-tinted
- * surface. No outline/border in either state.
+ * Borderless pill selector: selected = teal-to-cyan gradient (accent), unselected = soft
+ * teal-tinted surface. No outline/border in either state.
  */
 @Composable
 fun FilterPill(text: String, selected: Boolean, onClick: () -> Unit) {
@@ -353,8 +374,8 @@ fun FilterPill(text: String, selected: Boolean, onClick: () -> Unit) {
 }
 
 /**
- * Standard song/catalogue row: artwork, title, cleaned artist subtitle, duration, overflow menu (Play
- * next / Add to queue) on playable rows.
+ * Standard song/catalogue row: artwork, title, cleaned artist subtitle, duration,
+ * overflow menu (Play next / Add to queue) on playable rows.
  */
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
@@ -364,14 +385,16 @@ fun SongRow(
     onPlayNext: () -> Unit = {},
     onAddToQueue: () -> Unit = {},
     leadingText: String? = null,
-
+    /** When non-null, the long-press menu gains a Like/Unlike item (A2). */
     isLiked: Boolean = false,
     onToggleLike: (() -> Unit)? = null,
-
+    /** When non-null, the long-press menu gains an "Add to playlist" item (A2). */
     onAddToPlaylist: (() -> Unit)? = null,
+    /** Search results: small type pill on album/artist/playlist rows (songs stay clean). */
+    showKindTag: Boolean = false,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
-
+    // QA-33/34: now-playing highlight + toggle; duration where the model has it.
     val nowPlaying = LocalNowPlayingInfo.current
     val isCurrent = nowPlaying.songId != null && item.id.isNotBlank() &&
         item.id == nowPlaying.songId
@@ -379,6 +402,17 @@ fun SongRow(
         ?: item.durationText?.takeIf {
             it.matches(Regex("""\d+:\d{2}(:\d{2})?"""))
         }
+    // Search results: say what a catalogue row is (album/artist/playlist) at a glance.
+    val kindLabel = if (showKindTag) {
+        when (item.classifiedKind) {
+            ItemKind.ALBUM, ItemKind.SINGLE, ItemKind.EP -> "ALBUM"
+            ItemKind.ARTIST -> "ARTIST"
+            ItemKind.PLAYLIST -> "PLAYLIST"
+            else -> null
+        }
+    } else {
+        null
+    }
     Box {
     Row(
         modifier = Modifier.fillMaxWidth()
@@ -390,7 +424,7 @@ fun SongRow(
                 },
                 shape = RoundedCornerShape(12.dp),
             )
-            // One merged, labelled stop per row (inner buttons stay separate actions).
+            // QA-32: one merged, labelled stop per row (inner buttons stay separate actions).
             .semantics(mergeDescendants = true) {
                 contentDescription = buildString {
                     append(item.title)
@@ -400,7 +434,7 @@ fun SongRow(
                     if (isLiked) append(", liked")
                 }
             }
-
+            // Deezer-style: long-press opens the options (the ⋮ button is gone).
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = if (item.isPlayable) ({ menuOpen = true }) else null,
@@ -435,6 +469,17 @@ fun SongRow(
                 )
             }
         }
+        if (kindLabel != null) {
+            Text(
+                text = kindLabel,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(50))
+                    .padding(horizontal = 8.dp, vertical = 3.dp),
+            )
+            Spacer(Modifier.width(8.dp))
+        }
         if (durationLabel != null) {
             Text(
                 text = durationLabel,
@@ -453,7 +498,7 @@ fun SongRow(
             )
             Spacer(Modifier.width(10.dp))
         } else if (isLiked) {
-            // Persistent liked affordance (was invisible until menu reopened).
+            // QA-09: persistent liked affordance (was invisible until menu reopened).
             Icon(
                 Icons.Filled.Favorite,
                 contentDescription = "Liked",
@@ -463,7 +508,8 @@ fun SongRow(
             Spacer(Modifier.width(10.dp))
         }
         if (item.isPlayable) {
-
+            // Round button: plays the row's queue from this index; on the current
+            // row it is a true play/pause toggle that does not restart it (QA-33).
             Box(
                 modifier = Modifier.size(38.dp).clip(androidx.compose.foundation.shape.CircleShape)
                     .background(
@@ -529,6 +575,7 @@ fun SongRow(
     }
 }
 
+/** "m:ss" (or "h:mm:ss") for row durations (QA-14/34). */
 fun formatDurationMs(ms: Long): String {
     val totalSeconds = (ms / 1000).toInt()
     val hours = totalSeconds / 3600
@@ -541,8 +588,8 @@ fun formatDurationMs(ms: Long): String {
     }
 }
 
-// Loading/empty/error states sit in the upper-middle of the available space (lead spacer) instead of
-// hugging the top edge over a void.
+// QA-15: loading/empty/error states sit in the upper-middle of the available
+// space (lead spacer) instead of hugging the top edge over a void.
 @Composable
 fun LoadingState(message: String = "Loading...") {
     Column(

@@ -40,8 +40,8 @@ import com.doze.app.ui.components.MicIcon
 import com.doze.app.ui.components.blockTouchesBehind
 
 /**
- * "What's playing?" overlay: records a short clip from the mic, asks the recognition service, and
- * hands the match back as a search query. Dismissing cancels the capture.
+ * "What's playing?" overlay: records a short clip from the mic, asks the recognition
+ * service, and hands the match back as a search query. Dismissing cancels the capture.
  */
 @Composable
 fun ListeningOverlay(
@@ -53,8 +53,8 @@ fun ListeningOverlay(
     var listening by remember { mutableStateOf(true) }
     var message by remember { mutableStateOf<String?>(null) }
 
-    // The search field keeps focus when the mic is tapped - drop it so the keyboard closes while we
-    // listen.
+    // The search field keeps focus when the mic is tapped - drop it so the
+    // keyboard closes while we listen.
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     LaunchedEffect(Unit) {

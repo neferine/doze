@@ -9,9 +9,12 @@ import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.MoreExecutors
 
 /**
- * Bitmap loader for the media session (notification / lock-screen artwork). The parser keeps the
- * smallest thumbnail of a row, so PlayerConnection rewrites the artwork uri to the sharp variant (see
- * highResArtworkUrl) before handing it to Media3.
+ * Bitmap loader for the media session (notification / lock-screen artwork).
+ * The parser keeps the smallest thumbnail of a row, so PlayerConnection rewrites the
+ * artwork uri to the sharp variant (see highResArtworkUrl) before handing it to Media3.
+ * i.ytimg maxresdefault does not exist for every video though: on load failure retry the
+ * always-present hqdefault instead of showing no artwork at all. googleusercontent
+ * resized urls always exist, so those simply pass through.
  */
 class ArtworkBitmapLoader(private val delegate: BitmapLoader) : BitmapLoader {
 
@@ -33,9 +36,7 @@ class ArtworkBitmapLoader(private val delegate: BitmapLoader) : BitmapLoader {
         )
     }
 
-    /**
-     * Known-good lower-resolution variant of [uri], or null when there is nothing to fall back to.
-     */
+    /** Known-good lower-resolution variant of [uri], or null when there is nothing to fall back to. */
     private fun fallbackUri(uri: Uri): Uri? {
         val url = uri.toString()
         if (!url.contains("i.ytimg.com/vi/") || !url.contains("maxresdefault")) return null

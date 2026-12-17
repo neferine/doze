@@ -6,6 +6,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
+/** Pure link detection + Spotify embed parsing (network/innertube parts are phone-tested). */
 class PlaylistImporterTest {
 
     @Test

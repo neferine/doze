@@ -25,80 +25,71 @@ data class HomeUiState(
     val browseError: String? = null,
     val recentEvents: List<PlayEventEntity> = emptyList(),
     val mostPlayedSongIds: List<String> = emptyList(),
-
+    /** Moods & genres category groups (A2); empty while loading or on failure. */
     val categories: List<com.doze.core.CategoryGroup> = emptyList(),
-
+    /** Local playlists + collage thumbs (A2, live from Room for the home playlists shelf). */
     val playlists: List<PlaylistWithCount> = emptyList(),
     val previewThumbs: List<PlaylistPreviewThumb> = emptyList(),
-
+    /** Locally followed artist browseIds (QA-09: boosts Home favorite artists). */
     val followedIds: Set<String> = emptySet(),
-    /**
-     * "Since you like <artist>": related ARTIST rows from that artist's browse page.
-     */
+    /** "Since you like <artist>": related ARTIST rows from that artist's browse page. */
     val sinceYouLikeArtist: String? = null,
     val sinceYouLikeThumb: String? = null,
     val sinceYouLikeItems: List<SongItem> = emptyList(),
-    /**
-     * Taste-based radio picks (For you shelf), regenerated on load/refresh.
-     */
+    /** Taste-based radio picks (For you shelf), regenerated on load/refresh. */
     val forYouItems: List<SongItem> = emptyList(),
     val forYouLoading: Boolean = false,
 ) {
-    /**
-     * Distinct recent songs, newest first (Jump back in shelf).
-     */
-    val jumpBackItems: List<SongItem> get() = recentEvents
-        .distinctBy { it.songId }
-        .take(10)
-        .map { it.toSongItem() }
+    /** Distinct recent songs, newest first (Jump back in shelf). */
+    val jumpBackItems: List<SongItem>
+        get() = recentEvents
+            .distinctBy { it.songId }
+            .take(10)
+            .map { it.toSongItem() }
 
-    /**
-     * Most played songIds, most total listening time first (filled by load()).
-     */
-    val mostPlayedItems: List<SongItem> get() = recentEvents
-        .groupBy { it.songId }
-        .values
-        .map { events -> events.maxByOrNull { it.playedAtMs }!! }
-        .sortedByDescending { song ->
-            recentEvents.filter { it.songId == song.songId }.sumOf { it.durationMs }
-        }
-        .take(10)
-        .map { it.toSongItem() }
+    /** Most played songIds, most total listening time first (filled by load()). */
+    val mostPlayedItems: List<SongItem>
+        get() = recentEvents
+            .groupBy { it.songId }
+            .values
+            .map { events -> events.maxByOrNull { it.playedAtMs }!! }
+            .sortedByDescending { song ->
+                recentEvents.filter { it.songId == song.songId }.sumOf { it.durationMs }
+            }
+            .take(10)
+            .map { it.toSongItem() }
 
-    /**
-     * Quick picks: most played first, falling back to the browse feed until stats exist. browse fallback
-     * is Songs-only (music-only surfaces allowlist).
-     */
+    /** Quick picks: most played first, falling back to the browse feed until stats exist.
+     *  browse fallback is Songs-only (music-only surfaces allowlist). */
     val quickPicks: List<SongItem>
         get() = if (mostPlayedItems.isNotEmpty()) mostPlayedItems.take(6)
         else browseItems.filter { it.isPlayableSong }.take(6)
 
-    /**
-     * Top artist by listening (most played, then recency); "" until history exists.
-     */
-    val topArtistName: String get() = (mostPlayedItems + jumpBackItems)
-        .firstOrNull { it.artist.isNotBlank() }?.artist?.trim().orEmpty()
+    /** Top artist by listening (most played, then recency); "" until history exists. */
+    val topArtistName: String
+        get() = (mostPlayedItems + jumpBackItems)
+            .firstOrNull { it.artist.isNotBlank() }?.artist?.trim().orEmpty()
 
-    /**
-     * Browse feed linked-artist ref matching [topArtistName] (history rows carry none).
-     */
-    val topArtistBrowseId: String? get() {
-        val name = topArtistName
-        if (name.isEmpty()) return null
-        return (mostPlayedItems + jumpBackItems + browseItems)
-            .firstNotNullOfOrNull { item ->
-                item.artistRefs.firstOrNull {
-                    it.name.equals(name, ignoreCase = true) && !it.browseId.isNullOrBlank()
-                }?.browseId
-            }
-    }
+    /** Browse feed linked-artist ref matching [topArtistName] (history rows carry none). */
+    val topArtistBrowseId: String?
+        get() {
+            val name = topArtistName
+            if (name.isEmpty()) return null
+            return (mostPlayedItems + jumpBackItems + browseItems)
+                .firstNotNullOfOrNull { item ->
+                    item.artistRefs.firstOrNull {
+                        it.name.equals(name, ignoreCase = true) && !it.browseId.isNullOrBlank()
+                    }?.browseId
+                }
+        }
 
-    val topArtistThumb: String? get() {
-        val name = topArtistName
-        if (name.isEmpty()) return null
-        return (mostPlayedItems + jumpBackItems + browseItems)
-            .firstOrNull { it.artist.equals(name, ignoreCase = true) }?.thumbnailUrl
-    }
+    val topArtistThumb: String?
+        get() {
+            val name = topArtistName
+            if (name.isEmpty()) return null
+            return (mostPlayedItems + jumpBackItems + browseItems)
+                .firstOrNull { it.artist.equals(name, ignoreCase = true) }?.thumbnailUrl
+        }
 }
 
 fun PlayEventEntity.toSongItem(): SongItem = SongItem(
@@ -108,9 +99,7 @@ fun PlayEventEntity.toSongItem(): SongItem = SongItem(
     thumbnailUrl = thumbnailUrl,
 )
 
-/**
- * Home state: local stats (instant, offline-safe) plus the live browse feed (Recommended/trending).
- */
+/** Home state: local stats (instant, offline-safe) plus the live browse feed (Recommended/trending). */
 class HomeViewModel(private val container: AppContainer) : ViewModel() {
     var state by mutableStateOf(HomeUiState())
         private set
@@ -143,7 +132,7 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
                 .getOrDefault(emptyList())
             state = state.copy(recentEvents = events)
             try {
-                // Home surfaces show classified Songs only (videos/podcasts/live hidden).
+                //Home surfaces show classified Songs only (videos/podcasts/live hidden).
                 val browse = container.youTube.browse().recommendableOn(Surface.HOME)
                 state = state.copy(browseItems = browse, browseError = null, loading = false)
             } catch (e: Exception) {
@@ -152,12 +141,13 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
                     browseError = "Could not load recommendations. Check your connection."
                 )
             }
-
+            // failure just hides the section (Home stays usable offline).
             state = state.copy(
                 categories = runCatching { container.youTube.categories() }.getOrDefault(emptyList())
             )
-            // "Since you like <top artist>": Related-artists shelf from that artist's browse page (same source as
-            // the artist page). Cached per seed artist; any failure simply hides the section.
+            // Related-artists shelf from that artist's
+            // browse page (same source as the artist page). Cached per seed artist;
+            // any failure simply hides the section.
             val seedId = state.topArtistBrowseId
             val seedName = state.topArtistName
             if (!seedId.isNullOrBlank() && seedName.isNotBlank() &&
@@ -174,8 +164,8 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
                     candidates
                         .filter {
                             it.classifiedKind == ItemKind.ARTIST &&
-                                !it.browseId.isNullOrBlank() &&
-                                !it.title.equals(seedName, ignoreCase = true)
+                                    !it.browseId.isNullOrBlank() &&
+                                    !it.title.equals(seedName, ignoreCase = true)
                         }
                         .distinctBy { it.browseId }
                         .take(6)
@@ -191,9 +181,7 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
-    /**
-     * Re-roll the "For you" shelf from the current taste profile (radio + weighted shuffle).
-     */
+    /** Re-roll the "For you" shelf from the current taste profile (radio + weighted shuffle). */
     fun refreshForYou() {
         if (state.forYouLoading) return
         state = state.copy(forYouLoading = true)

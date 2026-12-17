@@ -5,19 +5,22 @@ import kotlinx.serialization.json.buildJsonObject
 import com.doze.core.lyrics.LyricLine
 import com.doze.core.lyrics.fetchYouTubeMusicLyrics
 
+/**
+ * Facade used by the app: search, suggestions, next, player (+ visitorData).
+ * All network methods are suspend; parsers are pure (unit-tested against fixtures in M1).
+ */
 class YouTube(private val innerTube: InnerTube = InnerTube()) {
 
     @Volatile private var cachedVisitorData: String? = null
 
-    /**
-     * Fresh visitorData (fetched once, then cached for the session; forceRefresh to refetch).
-     */
+    /** Fresh visitorData (fetched once, then cached for the session; forceRefresh to refetch). */
     suspend fun visitorData(forceRefresh: Boolean = false): String? {
         if (!forceRefresh && cachedVisitorData != null) return cachedVisitorData
         cachedVisitorData = innerTube.fetchVisitorData()
         return cachedVisitorData
     }
 
+    /** Search catalogue (WEB_REMIX). Query only in M1; filter chips arrive with the search UI (M3). */
     suspend fun search(query: String): List<SongItem> {
         val client = YouTubeClient.WEB_REMIX
         val body = buildJsonObject {
@@ -27,9 +30,7 @@ class YouTube(private val innerTube: InnerTube = InnerTube()) {
         return parseSearch(innerTube.post(client, "search", body))
     }
 
-    /**
-     * Live search suggestions (WEB_REMIX).
-     */
+    /** Live search suggestions (WEB_REMIX). */
     suspend fun searchSuggestions(input: String): List<String> {
         val client = YouTubeClient.WEB_REMIX
         val body = buildJsonObject {
@@ -39,15 +40,19 @@ class YouTube(private val innerTube: InnerTube = InnerTube()) {
         return parseSuggestions(innerTube.post(client, "music/get_search_suggestions", body))
     }
 
+    /** Home browse feed (WEB_REMIX, no browseId = home). Verified live in M3 capture. */
     suspend fun browse(browseId: String? = null): List<SongItem> =
         browseSections(browseId).flatMap { it.items }
 
+    /**
+     * Browse a destination (home when [browseId] is null, else an artist/album/playlist page)
+     * keeping shelf sections/titles. A1.1 generalized from home-only for artist pages;
+     * verified live against an artist UC id (Top songs/Albums/Singles/Related shelves).
+     */
     suspend fun browseSections(browseId: String? = null): List<ItemSection> =
         browsePage(browseId).sections
 
-    /**
-     * Browse a destination keeping both its immersive header and shelf sections (artist/album pages).
-     */
+    /** Browse a destination keeping both its immersive header and shelf sections (artist/album pages). */
     suspend fun browsePage(browseId: String? = null, params: String? = null): BrowsePage {
         val client = YouTubeClient.WEB_REMIX
         val body = buildJsonObject {
@@ -58,6 +63,7 @@ class YouTube(private val innerTube: InnerTube = InnerTube()) {
         return parseBrowsePage(innerTube.post(client, "browse", body))
     }
 
+    /** Moods & genres category groups (FEmusic_moods_and_genres; A2 Categories). */
     suspend fun categories(): List<CategoryGroup> {
         val client = YouTubeClient.WEB_REMIX
         val body = buildJsonObject {
@@ -68,9 +74,10 @@ class YouTube(private val innerTube: InnerTube = InnerTube()) {
     }
 
     /**
-     * Radio / watch-next queue seed for [videoId] (WEB_REMIX). Uses the automix playlist form
-     * (`RDAMVM<id>` + persistent panel): the plain `{videoId}` body returns only the current song, the
-     * automix body returns the full radio queue (50 items, current song first) with a continuation.
+     * Radio / watch-next queue seed for [videoId] (WEB_REMIX).
+     * Uses the automix playlist form (`RDAMVM<id>` + persistent panel): the plain
+     * `{videoId}` body returns only the current song, the automix body returns the
+     * full radio queue (50 items, current song first) with a continuation.
      */
     suspend fun next(videoId: String): NextResult {
         val client = YouTubeClient.WEB_REMIX
@@ -86,12 +93,19 @@ class YouTube(private val innerTube: InnerTube = InnerTube()) {
     }
 
     /**
-     * Lyrics for [videoId] from YouTube Music's own Lyrics tab: the timed payload when the track has one,
-     * else the plain description shelf. Null when the song has no lyrics tab or no words.
+     * Lyrics for [videoId] from YouTube Music's own Lyrics tab: the timed
+     * payload when the track has one, else the plain description shelf.
+     * Null when the song has no lyrics tab or no words.
      */
     suspend fun lyrics(videoId: String): List<LyricLine>? =
         fetchYouTubeMusicLyrics(innerTube, videoId, visitorData())
 
+    /**
+     * Resolve playable audio for [videoId].
+     * Cascade (ADR-001): authed → ANDROID_MUSIC, ANDROID, ANDROID_VR; guest → ANDROID, ANDROID_VR.
+     * Returns the first result that [PlayerResult.isPlayable]; otherwise the last result
+     * (with its status/reason) so the UI can show a clear error. Never throws for playability.
+     */
     suspend fun player(
         videoId: String,
         cookie: String? = null,

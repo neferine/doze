@@ -21,6 +21,11 @@ data class AlbumUiState(
     val likedIds: Set<String> = emptySet(),
 )
 
+/**
+ * Album/playlist collection page state : loads `browsePage` for the collection browseId,
+ * keeps classified Song tracks (album-page OMV rows count via the fixed-duration guard),
+ * enriches blank bylines from the header artist, and collects more-albums cards.
+ */
 class AlbumViewModel(
     private val container: AppContainer,
     private val seed: SongItem,
@@ -51,8 +56,9 @@ class AlbumViewModel(
                 state = state.copy(
                     loading = false,
                     header = header,
-                    // Album rows carry no per-track thumbnails — fall back to the album artwork (header, else seed) so
-                    // rows, player, queue, notification and Library tiles never render blank boxes.
+                    // QA-04: album rows carry no per-track thumbnails — fall back to
+                    // the album artwork (header, else seed) so rows, player, queue,
+                    // notification and Library tiles never render blank boxes.
                     tracks = items.filter { it.classifiedKind == ItemKind.SONG && it.isPlayable }
                         .map { track ->
                             val filledThumb = track.thumbnailUrl

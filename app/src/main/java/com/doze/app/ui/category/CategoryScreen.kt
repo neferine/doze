@@ -42,6 +42,11 @@ import com.doze.core.ItemKind
 import com.doze.core.SongItem
 import com.doze.core.classifiedKind
 
+/**
+ * Mood/genre category page (A2): browsed sections rendered as song rows (playable Songs)
+ * and artwork card shelves (albums/playlists open the collection page; artists open theirs).
+ * Video/podcast/live rows are parsed but not surfaced.
+ */
 @Composable
 fun CategoryScreen(
     container: AppContainer,

@@ -3,6 +3,7 @@ package com.doze.app.ui.search
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -16,6 +17,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.doze.app.ui.components.EmptyState
@@ -25,9 +27,11 @@ import com.doze.app.ui.components.LoadingState
 import com.doze.app.ui.components.SongRow
 import com.doze.core.SearchFilter
 import com.doze.core.SongItem
+import com.doze.core.filterCatalogItems
 
 private fun SearchFilter.labelText(): String = when (this) {
-
+    // QA-13.1: ALL is songs-only by design (ADR-014), so it is labelled
+    // honestly as "Songs" and the duplicate SONGS chip is not shown.
     SearchFilter.ALL -> "Songs"
     SearchFilter.SONGS -> "Songs"
     SearchFilter.ALBUMS -> "Albums"
@@ -35,6 +39,11 @@ private fun SearchFilter.labelText(): String = when (this) {
     SearchFilter.PLAYLISTS -> "Playlists"
 }
 
+/**
+ * Full search results section (M4 redesign): used inside the expanded search overlay.
+ * The search field itself lives in the app header now (inline expansion, not a page).
+ * Before any submit in this session it shows previous result songs and recent searches.
+ */
 @Composable
 fun SearchResultsSection(
     viewModel: SearchViewModel,
@@ -53,24 +62,31 @@ fun SearchResultsSection(
             state.error != null -> ErrorState(state.error) { viewModel.submit() }
 
             state.searched -> {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(
-                        listOf(
-                            SearchFilter.ALL,
-                            SearchFilter.ALBUMS,
-                            SearchFilter.ARTISTS,
-                            SearchFilter.PLAYLISTS,
-                        )
-                    ) { filter ->
+                val filterOptions = listOf(
+                    SearchFilter.ALL,
+                    SearchFilter.ALBUMS,
+                    SearchFilter.ARTISTS,
+                    SearchFilter.PLAYLISTS,
+                )
+                // Per-chip counts from the same labelled-tab filter the list uses.
+                val counts = remember(state.allResults) {
+                    filterOptions.associateWith { filterCatalogItems(state.allResults, it).size }
+                }
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
+                ) {
+                    items(filterOptions) { filter ->
+                        val count = counts[filter] ?: 0
                         FilterPill(
-                            text = filter.labelText(),
+                            text = if (count > 0) "${filter.labelText()} $count" else filter.labelText(),
                             selected = state.filter == filter ||
                                 (filter == SearchFilter.ALL && state.filter == SearchFilter.SONGS),
                             onClick = { viewModel.selectFilter(filter) },
                         )
                     }
                 }
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(12.dp))
                 if (state.visibleResults.isEmpty()) {
                     EmptyState(
                         message = "No results. Try different words.",
@@ -82,7 +98,17 @@ fun SearchResultsSection(
                     )
                 } else {
                     val visible = state.visibleResults
-                    LazyColumn(modifier = Modifier.fillMaxSize()) {
+                    Text(
+                        text = "${state.filter.labelText()} · ${visible.size}",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 4.dp),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(bottom = 24.dp),
+                    ) {
                         itemsIndexed(visible) { index, item ->
                             SongRow(
                                 item = item,
@@ -92,6 +118,7 @@ fun SearchResultsSection(
                                 onPlayNext = { onPlayNext(item) },
                                 onAddToQueue = { onAddToQueue(item) },
                                 onAddToPlaylist = { onAddToPlaylist(item) },
+                                showKindTag = true,
                             )
                         }
                     }
@@ -101,7 +128,10 @@ fun SearchResultsSection(
             state.previousSongs.isNotEmpty() -> {
                 // Songs actually clicked/played from previous searches. Never keywords.
                 val previous = state.previousSongs
-                LazyColumn(modifier = Modifier.fillMaxWidth()) {
+                LazyColumn(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentPadding = PaddingValues(bottom = 24.dp),
+                ) {
                     itemsIndexed(previous) { index, item ->
                         SongRow(
                             item = item,

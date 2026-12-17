@@ -12,6 +12,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
+/**
+ * Dark-only theme (ADR-005), Deezer-inspired layout language with a Doze teal palette (ADR-013):
+ * deep teal-tinted near-black backgrounds, bright teal primary, cyan secondary for gradients.
+ * Fixed scheme (no wallpaper dynamic color, no light scheme) by user direction.
+ * Player/library gradients additionally use artwork-dominant colors, keeping Doze recognizable.
+ */
 private val DozeDarkScheme = darkColorScheme(
     primary = Color(0xFF2DD4BF),
     onPrimary = Color(0xFF04211D),

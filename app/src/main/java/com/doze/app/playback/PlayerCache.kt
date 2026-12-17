@@ -6,19 +6,23 @@ import androidx.media3.datasource.cache.SimpleCache
 import java.io.File
 
 /**
- * ExoPlayer's in-memory buffer (the white "loaded" segment on the seek bar) is lost on
- * seek/track-change/restart. This SimpleCache sits between ExoPlayer and the network: every downloaded
- * chunk is written to disk keyed by song id, so replays and seeks into previously heard regions are
- * served locally — no re-download, no segment-boundary failures, and it survives app restarts.
+ * Persistent on-disk chunk cache for streamed songs (InnerTune-style).
+ *
+ * ExoPlayer's in-memory buffer (the white "loaded" segment on the seek bar) is
+ * lost on seek/track-change/restart. This SimpleCache sits between ExoPlayer
+ * and the network: every downloaded chunk is written to disk keyed by song id,
+ * so replays and seeks into previously heard regions are served locally —
+ * no re-download, no segment-boundary failures, and it survives app restarts.
+ * LRU-evicts at [MAX_BYTES]; Settings > Clear cache evicts everything.
  */
 object PlayerCacheHolder {
 
     private const val MAX_BYTES = 150 * 1024 * 1024L
 
     /**
-     * Cache directory name. Bumped whenever the streaming pipeline changes in a way that makes older
-     * chunks untrustworthy: v2 after the OTF/`sq=0` fix (old chunks could hold wrong bytes from the
-     * segmented-stream retry), which decoded as noise on replay.
+     * Cache directory name. Bumped whenever the streaming pipeline changes in a way that
+     * makes older chunks untrustworthy: v2 after the OTF/`sq=0` fix (old chunks could hold
+     * wrong bytes from the segmented-stream retry), which decoded as noise on replay.
      */
     private const val DIR_NAME = "player_cache_v2"
     private const val LEGACY_DIR_NAME = "player_cache"
@@ -37,9 +41,7 @@ object PlayerCacheHolder {
         }
     }
 
-    /**
-     * Settings > Clear cache: drop all cached chunks (instance stays usable).
-     */
+    /** Settings > Clear cache: drop all cached chunks (instance stays usable). */
     fun evictAll() {
         synchronized(this) {
             val c = cache ?: return

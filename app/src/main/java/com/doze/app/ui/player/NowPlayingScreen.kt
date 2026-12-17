@@ -87,7 +87,6 @@ import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -107,8 +106,6 @@ import com.doze.app.ui.components.MusicNoteIcon
 import com.doze.app.ui.components.PauseIcon
 import com.doze.app.ui.components.PressableIconButton
 import com.doze.app.ui.components.QueueIcon
-import com.doze.app.ui.components.RepeatIcon
-import com.doze.app.ui.components.ShuffleIcon
 import com.doze.app.ui.components.SkipNextIcon
 import com.doze.app.ui.components.SkipPreviousIcon
 import com.doze.app.ui.components.blockTouchesBehind
@@ -122,8 +119,13 @@ import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
 /**
- * The Lyrics pill flips the artwork area into the lyric panel (see [LyricsPanel]): synced lines scroll
- * themselves, the sung line lights up - word by word where the provider timed words - and tapping a
+ * Immersive now-playing screen, Deezer-shaped: artwork-seeded gradient
+ * background, a large rounded artwork card, secondary actions, seek bar,
+ * centred title/artist and the transport row.
+ *
+ * The Lyrics pill under the transport flips the artwork area into the lyric
+ * panel (see [LyricsPanel]): synced lines scroll themselves, the sung line
+ * lights up - word by word where the provider timed words - and tapping a
  * line seeks.
  */
 @Composable
@@ -138,7 +140,6 @@ fun NowPlayingScreen(
     isDownloaded: Boolean = false,
     isDownloading: Boolean = false,
     onToggleDownload: (() -> Unit)? = null,
-    onShowMessage: (String) -> Unit = {},
 ) {
     val artworkUrl = connection.currentArtworkUrl
     val dominant = rememberDominantColor(artworkUrl)
@@ -149,13 +150,13 @@ fun NowPlayingScreen(
         label = "playerBackground",
     )
 
-    var positionMs by remember { mutableLongStateOf(0L) }
+    // Duration only: the seek bar drives position at frame rate itself. Assigning an
+    // unchanged value to state does not recompose, so this costs one binder read per second.
     var durationMs by remember { mutableLongStateOf(0L) }
-    LaunchedEffect(connection.controller) {
+    LaunchedEffect(connection.controller, connection.currentIndex) {
         while (true) {
-            positionMs = connection.positionMs()
             durationMs = connection.durationMs()
-            delay(250)
+            delay(1000)
         }
     }
 
@@ -173,8 +174,8 @@ fun NowPlayingScreen(
     )
     val lyricsPosition = rememberSmoothPosition(connection, active = showLyrics)
 
-    // Gradient derived from the artwork's dominant colour (no fixed teal stop): dominant -> half-way to
-    // black -> black.
+    // Gradient derived from the artwork's dominant colour (no fixed teal stop):
+    // dominant -> half-way to black -> black.
     val gradientMid = lerp(animatedBackground, Color.Black, 0.5f)
 
     Box(
@@ -200,8 +201,8 @@ fun NowPlayingScreen(
 
             Spacer(Modifier.height(12.dp))
 
-            // Landscape keeps the disc/panel and controls side by side so every transport control stays visible
-            // without scrolling.
+            // QA-02: landscape keeps the disc/panel and controls side by side so
+            // every transport control stays visible without scrolling.
             BoxWithConstraints(modifier = Modifier.fillMaxWidth().weight(1f)) {
                 val landscape = maxWidth > maxHeight
                 if (landscape) {
@@ -219,15 +220,12 @@ fun NowPlayingScreen(
                                 lyricsState = lyricsState,
                                 lyricsPosition = lyricsPosition,
                                 onSwipeDown = onClose,
-                                onToggleLyrics = { showLyrics = !showLyrics },
                                 onSeek = { connection.seekTo(it) },
                                 onRetryLyrics = { lyricsRetry++ },
                             )
                         }
                         PlayerControlsColumn(
                             connection = connection,
-                            positionMs = positionMs,
-                            durationMs = durationMs,
                             isLiked = isLiked,
                             onToggleLike = onToggleLike,
                             onAddToPlaylist = onAddToPlaylist,
@@ -237,8 +235,6 @@ fun NowPlayingScreen(
                             onToggleDownload = onToggleDownload,
                             showLyrics = showLyrics,
                             onToggleLyrics = { showLyrics = !showLyrics },
-                            lyricsState = lyricsState,
-                            onShowMessage = onShowMessage,
                             modifier = Modifier.weight(1f).fillMaxHeight()
                                 .verticalScroll(rememberScrollState()),
                         )
@@ -255,15 +251,12 @@ fun NowPlayingScreen(
                                 lyricsState = lyricsState,
                                 lyricsPosition = lyricsPosition,
                                 onSwipeDown = onClose,
-                                onToggleLyrics = { showLyrics = !showLyrics },
                                 onSeek = { connection.seekTo(it) },
                                 onRetryLyrics = { lyricsRetry++ },
                             )
                         }
                         PlayerControlsColumn(
                             connection = connection,
-                            positionMs = positionMs,
-                            durationMs = durationMs,
                             isLiked = isLiked,
                             onToggleLike = onToggleLike,
                             onAddToPlaylist = onAddToPlaylist,
@@ -273,8 +266,6 @@ fun NowPlayingScreen(
                             onToggleDownload = onToggleDownload,
                             showLyrics = showLyrics,
                             onToggleLyrics = { showLyrics = !showLyrics },
-                            lyricsState = lyricsState,
-                            onShowMessage = onShowMessage,
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
@@ -288,6 +279,11 @@ fun NowPlayingScreen(
     }
 }
 
+/**
+ * Top bar of the Deezer player: collapse (down), what is playing, and the
+ * queue. The title block is centred like Deezer's "MIX INSPIRED BY" caption,
+ * with the track name where the mix name sits.
+ */
 @Composable
 private fun PlayerTopBar(
     title: String,
@@ -334,8 +330,8 @@ private fun PlayerTopBar(
 }
 
 /**
- * The big area above the controls: artwork card, or the lyrics panel once the Lyrics pill is tapped.
- * Crossfades between the two.
+ * The big area above the controls: artwork card, or the lyrics panel once the
+ * Lyrics pill is tapped. Crossfades between the two.
  */
 @Composable
 private fun PlayerPanel(
@@ -344,7 +340,6 @@ private fun PlayerPanel(
     lyricsState: LyricsUiState,
     lyricsPosition: Long,
     onSwipeDown: (() -> Unit)?,
-    onToggleLyrics: () -> Unit,
     onSeek: (Long) -> Unit,
     onRetryLyrics: () -> Unit,
 ) {
@@ -368,17 +363,19 @@ private fun PlayerPanel(
             ArtworkCard(
                 artworkUrl = artworkUrl,
                 onSwipeDown = onSwipeDown,
-                onToggleLyrics = onToggleLyrics,
             )
         }
     }
 }
 
+/**
+ * Deezer-style artwork card: one large rounded square with the sharp artwork.
+ * Swipe down closes the player (the mini-player stays).
+ */
 @Composable
 private fun ArtworkCard(
     artworkUrl: String?,
     onSwipeDown: (() -> Unit)?,
-    onToggleLyrics: () -> Unit,
 ) {
     val sharpUrl = remember(artworkUrl) { highResArtworkUrl(artworkUrl) }
     var displayUrl by remember(artworkUrl) { mutableStateOf(sharpUrl) }
@@ -436,17 +433,11 @@ private fun ArtworkCard(
                     )
                 }
             }
-            LyricsPill(
-                showingLyrics = false,
-                onClick = onToggleLyrics,
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(12.dp),
-            )
         }
     }
 }
 
+/** White pill Deezer puts on the artwork corner: "Lyrics" / back to "Song". */
 @Composable
 private fun LyricsPill(
     showingLyrics: Boolean,
@@ -480,14 +471,12 @@ private fun LyricsPill(
 }
 
 /**
- * Everything under the artwork panel: secondary actions, seek, title/artist, transport and the lyrics
- * toggle.
+ * Everything under the artwork panel: secondary actions, seek, title/artist,
+ * transport and the lyrics toggle.
  */
 @Composable
 private fun PlayerControlsColumn(
     connection: PlayerConnection,
-    positionMs: Long,
-    durationMs: Long,
     isLiked: Boolean,
     onToggleLike: (() -> Unit)?,
     onAddToPlaylist: (() -> Unit)?,
@@ -497,8 +486,6 @@ private fun PlayerControlsColumn(
     onToggleDownload: (() -> Unit)?,
     showLyrics: Boolean,
     onToggleLyrics: () -> Unit,
-    lyricsState: LyricsUiState,
-    onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val artistItem = remember(connection.queueItems, connection.currentIndex) {
@@ -519,7 +506,7 @@ private fun PlayerControlsColumn(
     val artistClickable = artistItem != null && onOpenArtist != null
 
     Column(modifier = modifier) {
-
+        // Secondary actions, Deezer-style: plain icons in one row.
         if (onToggleLike != null || onAddToPlaylist != null || onToggleDownload != null) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -558,16 +545,9 @@ private fun PlayerControlsColumn(
             Spacer(Modifier.height(4.dp))
         }
 
-        if (durationMs > 0) {
-            DozeSeekBar(
-                positionMs = positionMs,
-                durationMs = durationMs,
-                bufferedMs = connection.bufferedMs,
-                onSeek = { connection.seekTo(it) },
-            )
-        } else {
-            Spacer(Modifier.height(24.dp))
-        }
+        Spacer(Modifier.height(8.dp))
+        DozeSeekBar(connection = connection, onSeek = { connection.seekTo(it) })
+
 
         Spacer(Modifier.height(12.dp))
         Text(
@@ -604,7 +584,7 @@ private fun PlayerControlsColumn(
         }
 
         Spacer(Modifier.height(18.dp))
-        ControlsRow(connection = connection, onShowMessage = onShowMessage)
+        ControlsRow(connection = connection)
         Spacer(Modifier.height(10.dp))
 
         Row(
@@ -621,18 +601,8 @@ private fun PlayerControlsColumn(
             Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                 LyricsPill(showingLyrics = showLyrics, onClick = onToggleLyrics)
             }
-            Box(Modifier.width(64.dp), contentAlignment = Alignment.CenterEnd) {
-                val credit = (lyricsState as? LyricsUiState.Ready)?.result?.source?.label
-                if (showLyrics && credit != null) {
-                    Text(
-                        text = credit,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White.copy(alpha = 0.55f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
+            // Empty mirror of the queue counter so the pill stays centred.
+            Spacer(Modifier.width(64.dp))
         }
 
         val errorText = connection.playbackError
@@ -652,10 +622,11 @@ private fun PlayerControlsColumn(
 }
 
 /**
- * The download action with its own three states: idle (download arrow), downloading (the arrow under a
- * progress ring) and downloaded (a check). It squashes while pressed and pops when the download lands,
- * so the press is never silent - this replaces the old "Downloading X..." / "Removed X" floater
- * messages.
+ * The download action with its own three states: idle (download arrow),
+ * downloading (the arrow under a progress ring) and downloaded (a check).
+ * It squashes while pressed and pops when the download lands, so the press is
+ * never silent - this replaces the old "Downloading X..." / "Removed X"
+ * floater messages.
  */
 @Composable
 private fun DownloadActionButton(
@@ -733,11 +704,14 @@ private fun DownloadActionButton(
     }
 }
 
+/**
+ * Deezer-style transport: a plain, large white play/pause triangle flanked by
+ * prev/next. No gradient disc - the red Deezer player keeps the row flat, and
+ * the artwork carries the colour. Shuffle/repeat were removed on request
+ * (2026-12-17) - playback order is set where playback starts.
+ */
 @Composable
-private fun ControlsRow(
-    connection: PlayerConnection,
-    onShowMessage: (String) -> Unit = {},
-) {
+private fun ControlsRow(connection: PlayerConnection) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
@@ -751,21 +725,6 @@ private fun ControlsRow(
         horizontalArrangement = Arrangement.SpaceEvenly,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        PressableIconButton(
-            icon = ShuffleIcon,
-            contentDescription = "Shuffle",
-            tint = if (connection.shuffleEnabled) MaterialTheme.colorScheme.primary else Color.White,
-            onClick = {
-                val turningOn = !connection.shuffleEnabled
-                connection.toggleShuffle()
-                onShowMessage(if (turningOn) "Shuffle on" else "Shuffle off")
-            },
-            iconSize = 22.dp,
-            buttonSize = 44.dp,
-            modifier = Modifier.semantics {
-                stateDescription = if (connection.shuffleEnabled) "On" else "Off"
-            },
-        )
         PressableIconButton(
             icon = SkipPreviousIcon,
             contentDescription = "Previous",
@@ -799,73 +758,49 @@ private fun ControlsRow(
             iconSize = 30.dp,
             buttonSize = 48.dp,
         )
-        Box {
-            PressableIconButton(
-                icon = RepeatIcon,
-                contentDescription = "Repeat",
-                tint = if (connection.repeatMode != androidx.media3.common.Player.REPEAT_MODE_OFF)
-                    MaterialTheme.colorScheme.primary else Color.White,
-                onClick = {
-                    val nextLabel = when (connection.repeatMode) {
-                        androidx.media3.common.Player.REPEAT_MODE_OFF ->
-                            androidx.media3.common.Player.REPEAT_MODE_ALL
-                        androidx.media3.common.Player.REPEAT_MODE_ALL ->
-                            androidx.media3.common.Player.REPEAT_MODE_ONE
-                        else -> androidx.media3.common.Player.REPEAT_MODE_OFF
-                    }
-                    connection.cycleRepeat()
-                    onShowMessage(
-                        when (nextLabel) {
-                            androidx.media3.common.Player.REPEAT_MODE_ALL -> "Repeat all"
-                            androidx.media3.common.Player.REPEAT_MODE_ONE -> "Repeat one"
-                            else -> "Repeat off"
-                        }
-                    )
-                },
-                iconSize = 22.dp,
-                buttonSize = 44.dp,
-                modifier = Modifier.semantics {
-                    stateDescription = when (connection.repeatMode) {
-                        androidx.media3.common.Player.REPEAT_MODE_ALL -> "Repeat all"
-                        androidx.media3.common.Player.REPEAT_MODE_ONE -> "Repeat one"
-                        else -> "Off"
-                    }
-                },
-            )
-            if (connection.repeatMode == androidx.media3.common.Player.REPEAT_MODE_ONE) {
-                Box(
-                    modifier = Modifier.size(18.dp)
-                        .offset(x = 4.dp, y = (-4).dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primary)
-                        .align(Alignment.BottomEnd),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = "1",
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onPrimary,
-                    )
-                }
-            }
-        }
     }
 }
 
 /**
- * Doze seek bar: a slim custom track with a round thumb (tap or drag to seek), drawn on Canvas instead
- * of the stock Material slider.
+ * Doze seek bar: a clean rounded track (no thumb) with a buffered segment and
+ * the played part in the accent gradient. Tap or drag anywhere to seek; the UI
+ * shows the target immediately instead of waiting for the next player poll.
  */
 @Composable
-private fun DozeSeekBar(
-    positionMs: Long,
-    durationMs: Long,
-    bufferedMs: Long = 0L,
-    onSeek: (Long) -> Unit,
-) {
+private fun DozeSeekBar(connection: PlayerConnection, onSeek: (Long) -> Unit) {
+    val playback = rememberSmoothPlayback(connection)
+    val durationMs = playback.durationMs
     var dragFraction by remember { mutableStateOf<Float?>(null) }
-    val fraction = dragFraction
-        ?: if (durationMs > 0) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+    // Optimistic target: keeps the bar at the seek position until the player
+    // reports it landed, so the bar never snaps back after a tap.
+    var pendingSeekMs by remember { mutableStateOf<Long?>(null) }
+
+    // A target that never lands (unreachable stream region) stops being shown.
+    LaunchedEffect(pendingSeekMs) {
+        if (pendingSeekMs != null) {
+            delay(2500)
+            pendingSeekMs = null
+        }
+    }
+    // Track changes make any old target meaningless.
+    LaunchedEffect(durationMs) { pendingSeekMs = null }
+
+    val pending = pendingSeekMs?.takeIf {
+        kotlin.math.abs(playback.positionMs - it) >= 1000L
+    }
+    val shownMs = dragFraction?.let { (it * durationMs).toLong() }
+        ?: pending
+        ?: playback.positionMs
+    val fraction = if (durationMs > 0) {
+        (shownMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+    val bufferedFraction = if (durationMs > 0) {
+        (playback.bufferedMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
     // Captured outside Canvas: theme colors are composable-only reads.
     val gradientColors = listOf(
         MaterialTheme.colorScheme.primary,
@@ -874,8 +809,8 @@ private fun DozeSeekBar(
 
     Column {
         Canvas(
-            modifier = Modifier.fillMaxWidth().height(28.dp)
-                // Adjustable slider semantics for TalkBack/keyboard users.
+            modifier = Modifier.fillMaxWidth().height(32.dp)
+                // QA-32: adjustable slider semantics for TalkBack/keyboard users.
                 .semantics(mergeDescendants = true) {
                     contentDescription = "Seek"
                     progressBarRangeInfo = ProgressBarRangeInfo(
@@ -884,7 +819,9 @@ private fun DozeSeekBar(
                     )
                     setProgress { target ->
                         if (durationMs > 0 && target in 0f..1f) {
-                            onSeek((target * durationMs).toLong())
+                            val seekMs = (target * durationMs).toLong()
+                            pendingSeekMs = seekMs
+                            onSeek(seekMs)
                             true
                         } else {
                             false
@@ -892,8 +829,8 @@ private fun DozeSeekBar(
                     }
                 }
                 .pointerInput(durationMs) {
-                    // Single unified handler: a tap seeks on release, a scrub moves only the thumb and seeks once on
-                    // release.
+                    // Single unified handler: a tap seeks on release, a scrub moves
+                    // the bar and seeks once on release.
                     awaitPointerEventScope {
                         while (true) {
                             val down = awaitPointerEvent(PointerEventPass.Initial)
@@ -908,7 +845,9 @@ private fun DozeSeekBar(
                                 settled = (change.position.x / size.width).coerceIn(0f, 1f)
                                 if (!change.pressed) {
                                     if (change.changedToUp() && durationMs > 0) {
-                                        onSeek((settled * durationMs).toLong())
+                                        val seekMs = (settled * durationMs).toLong()
+                                        pendingSeekMs = seekMs
+                                        onSeek(seekMs)
                                     }
                                     dragFraction = null
                                     released = true
@@ -925,25 +864,22 @@ private fun DozeSeekBar(
             val startX = 6.dp.toPx()
             val endX = size.width - startX
             val x = startX + (endX - startX) * fraction
+            // Slightly thicker while scrubbing: press feedback without a thumb.
+            val stroke = if (dragFraction != null) 6.dp.toPx() else 4.dp.toPx()
             drawLine(
                 color = Color.White.copy(alpha = 0.18f),
                 start = Offset(startX, y),
                 end = Offset(endX, y),
-                strokeWidth = 3.dp.toPx(),
+                strokeWidth = stroke,
                 cap = StrokeCap.Round,
             )
-            val bufferedFraction = if (durationMs > 0) {
-                (bufferedMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
-            } else {
-                0f
-            }
-            if (bufferedFraction > fraction) {
+            if (bufferedFraction > 0f) {
                 val bufferedX = startX + (endX - startX) * bufferedFraction
                 drawLine(
                     color = Color.White.copy(alpha = 0.32f),
                     start = Offset(startX, y),
                     end = Offset(bufferedX, y),
-                    strokeWidth = 3.dp.toPx(),
+                    strokeWidth = stroke,
                     cap = StrokeCap.Round,
                 )
             }
@@ -956,21 +892,15 @@ private fun DozeSeekBar(
                     ),
                     start = Offset(startX, y),
                     end = Offset(x, y),
-                    strokeWidth = 3.dp.toPx(),
+                    strokeWidth = stroke,
                     cap = StrokeCap.Round,
                 )
             }
-            drawCircle(
-                color = Color.White,
-                radius = if (dragFraction != null) 8.dp.toPx() else 6.dp.toPx(),
-                center = Offset(x, y),
-            )
         }
         Row(modifier = Modifier.fillMaxWidth()) {
-            // While scrubbing show where the thumb is, not the live playhead.
-            val shownPosition = dragFraction?.let { (it * durationMs).toLong() } ?: positionMs
+            // While scrubbing or waiting for a seek, show where the bar is, not the live playhead.
             Text(
-                formatTime(shownPosition),
+                formatTime(shownMs),
                 style = MaterialTheme.typography.bodySmall,
                 color = Color.White.copy(alpha = 0.7f),
             )
@@ -984,9 +914,7 @@ private fun DozeSeekBar(
     }
 }
 
-/**
- * Queue sheet: now-playing highlight, long-press drag reorder, remove, clear.
- */
+/** Queue sheet: now-playing highlight, long-press drag reorder, remove, clear. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun QueueSheet(connection: PlayerConnection, onDismiss: () -> Unit) {
@@ -995,7 +923,7 @@ private fun QueueSheet(connection: PlayerConnection, onDismiss: () -> Unit) {
     var dragOffsetY by remember { mutableFloatStateOf(0f) }
     val itemHeightPx = with(LocalDensity.current) { 72.dp.toPx() }
 
-    // Keep the current row fully visible when the sheet opens / changes.
+    // QA-19: keep the current row fully visible when the sheet opens / changes.
     val listState = rememberLazyListState()
     LaunchedEffect(connection.currentIndex, connection.queueItems.size) {
         val current = connection.currentIndex
@@ -1054,7 +982,7 @@ private fun QueueSheet(connection: PlayerConnection, onDismiss: () -> Unit) {
                                     else Color.Transparent,
                                     shape = RoundedCornerShape(12.dp),
                                 )
-                                // Tap a row to jump to that track and play it.
+                                // QA-07: tap a row to jump to that track and play it.
                                 .semantics(mergeDescendants = true) {
                                     contentDescription = buildString {
                                         append(item.title.ifBlank { "Unknown title" })
@@ -1120,7 +1048,7 @@ private fun QueueSheet(connection: PlayerConnection, onDismiss: () -> Unit) {
                                     modifier = Modifier.padding(end = 4.dp),
                                 )
                             }
-                            // Label only while actually playing (highlight always shows).
+                            // QA-19: label only while actually playing (highlight always shows).
                             if (isCurrent && connection.isPlaying) {
                                 Text(
                                     text = "Playing",

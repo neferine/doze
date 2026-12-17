@@ -27,43 +27,38 @@ data class LibraryUiState(
     val playlists: List<PlaylistWithCount> = emptyList(),
     val previewThumbs: List<PlaylistPreviewThumb> = emptyList(),
     val likedIds: Set<String> = emptySet(),
-
+    /** Liked songs as playable items (QA-09: backed by the existing likedSongs Flow). */
     val likedItems: List<SongItem> = emptyList(),
-    /**
-     * Downloaded songs (Downloads tab) and their ids (player button state).
-     */
+    /**: downloaded songs (Downloads tab) and their ids (player button state). */
     val downloads: List<com.doze.app.data.DownloadedSongRow> = emptyList(),
     val downloadedIds: Set<String> = emptySet(),
     val loaded: Boolean = false,
 ) {
-    val mostPlayedItems: List<SongItem> get() = mostPlayed.map { row ->
-        SongItem(id = row.songId, title = row.title, subtitle = row.subtitle, thumbnailUrl = row.thumbnailUrl)
-    }
+    val mostPlayedItems: List<SongItem>
+        get() = mostPlayed.map { row ->
+            SongItem(id = row.songId, title = row.title, subtitle = row.subtitle, thumbnailUrl = row.thumbnailUrl)
+        }
 
-    /**
-     * History: one row per song, most recently played first.
-     */
-    val historyItems: List<SongItem> get() = recentEvents
-        .distinctBy { it.songId }
-        .map { it.toSongItem() }
+    /** History: one row per song, most recently played first. */
+    val historyItems: List<SongItem>
+        get() = recentEvents
+            .distinctBy { it.songId }
+            .map { it.toSongItem() }
 
-    /**
-     * Downloads as playable items.
-     */
-    val downloadItems: List<SongItem> get() = downloads.map { row ->
-        SongItem(
-            id = row.songId,
-            title = row.title,
-            subtitle = row.artistName,
-            thumbnailUrl = row.thumbnailUrl,
-            durationMs = row.durationMs,
-        )
-    }
+    /** Downloads as playable items. */
+    val downloadItems: List<SongItem>
+        get() = downloads.map { row ->
+            SongItem(
+                id = row.songId,
+                title = row.title,
+                subtitle = row.artistName,
+                thumbnailUrl = row.thumbnailUrl,
+                durationMs = row.durationMs,
+            )
+        }
 }
 
-/**
- * Progress of a playlist import (link -> external tracks -> YouTube Music matches).
- */
+/** Progress of a playlist import (link -> external tracks -> YouTube Music matches). */
 sealed interface ImportPhase {
     data object Idle : ImportPhase
     data object Reading : ImportPhase
@@ -75,9 +70,11 @@ sealed interface ImportPhase {
         val total: Int,
         val truncated: Boolean,
     ) : ImportPhase
+
     data class Failed(val message: String) : ImportPhase
 }
 
+/** Library state from Room flows: history, playlists + likes, downloads  and playlist import. */
 class LibraryViewModel(private val container: AppContainer) : ViewModel() {
     var state by mutableStateOf(LibraryUiState())
         private set
@@ -126,12 +123,14 @@ class LibraryViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
+    /** Create a local playlist; blank names are ignored. */
     fun createPlaylist(name: String) {
         val trimmed = name.trim()
         if (trimmed.isBlank()) return
         viewModelScope.launch { runCatching { container.libraryRepository.createPlaylist(trimmed) } }
     }
 
+    /** Toggle a song's like; used by History rows. */
     fun toggleLike(item: SongItem) {
         val currentlyLiked = item.id in state.likedIds
         viewModelScope.launch {
@@ -139,17 +138,15 @@ class LibraryViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
-    /**
-     * Delete a download (file + index row).
-     */
+    /**delete a download (file + index row). */
     fun removeDownload(songId: String) {
         container.downloader.remove(songId)
     }
 
     /**
-     * Import an external playlist link into a new local playlist: read the service, match every track to a
-     * YouTube Music song (4 searches in parallel) and store them. Progress lands in [importPhase] for the
-     * dialog.
+     * Import an external playlist link into a new local playlist: read the service,
+     * match every track to a YouTube Music song (4 searches in parallel) and store them.
+     * Progress lands in [importPhase] for the dialog.
      */
     fun importPlaylist(link: String) {
         if (link.isBlank() || importJob?.isActive == true) return
@@ -199,9 +196,7 @@ class LibraryViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
-    /**
-     * Close the import dialog and stop any running import.
-     */
+    /** Close the import dialog and stop any running import. */
     fun dismissImport() {
         importJob?.cancel()
         importJob = null

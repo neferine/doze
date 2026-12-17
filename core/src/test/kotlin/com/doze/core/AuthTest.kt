@@ -7,8 +7,9 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * Sign-in auth headers: the SAPISIDHASH is `sha1("<ts> <SAPISID> <origin>")`. Expected digest below
- * was computed independently (SHA-1 of "1700000000 test-sapisid-value https://music.youtube.com").
+ * Sign-in auth headers: the SAPISIDHASH is `sha1("<ts> <SAPISID> <origin>")`.
+ * Expected digest below was computed independently (SHA-1 of
+ * "1700000000 test-sapisid-value https://music.youtube.com").
  */
 class AuthTest {
     @Test fun `sapisidValue prefers SAPISID over 3PAPISID`() {

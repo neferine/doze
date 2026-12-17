@@ -7,6 +7,10 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
+/**
+ * Parses real M0 captures (sanitized: visitorData/signed urls stripped, see docs/API_INNERTUBE.md).
+ * Fixtures: search.json, suggestions.json, player-android.json, player-web-unplayable.json, next.json.
+ */
 class ParsersTest {
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -69,7 +73,7 @@ class ParsersTest {
     }
 
     @Test fun `artist extraction handles segment order variants`() {
-
+        // Live phone screenshot bug: rows showed "4:04 - Song" instead of the artist.
         val a = SongItem(id = "x", title = "t", subtitle = "4:04 \u2022 Song \u2022 Bad Bunny")
         assertEquals("Bad Bunny", a.artist)
         assertEquals("Song", a.typeLabel)

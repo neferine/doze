@@ -17,6 +17,10 @@ import com.doze.app.ui.components.LocalNowPlayingInfo
 import com.doze.app.ui.components.NowPlayingInfo
 import com.doze.app.ui.theme.DozeTheme
 
+/**
+ * Single-activity app (M3): Compose UI (Home/Search/Library) over the M2 playback service.
+ * Dark-only theme (ADR-005). No emoji characters anywhere in UI text (ADR-006).
+ */
 class MainActivity : ComponentActivity() {
 
     private lateinit var playerConnection: PlayerConnection
@@ -26,8 +30,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // No cold-start permission dialog. The notification permission is asked once, at first playback (when
-        // its purpose is obvious), and the Settings row is the path back after a denial.
+        // QA-05: no cold-start permission dialog. The notification permission is
+        // asked once, at first playback (when its purpose is obvious), and the
+        // Settings row is the path back after a denial.
         container = AppContainer(applicationContext)
         connectivity = ConnectivityMonitor(applicationContext).also { it.start() }
         playerConnection = PlayerConnection().also { connection ->
@@ -36,7 +41,7 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             DozeTheme {
-                // One now-playing info for every SongRow (highlight + toggle).
+                // QA-33: one now-playing info for every SongRow (highlight + toggle).
                 CompositionLocalProvider(
                     LocalNowPlayingInfo provides NowPlayingInfo(
                         songId = playerConnection.currentSongId,
@@ -56,9 +61,7 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
     }
 
-    /**
-     * Ask once ever (persisted), only from the first-play hook.
-     */
+    /** Ask once ever (persisted), only from the first-play hook. */
     private fun requestNotificationPermissionOnce() {
         if (Build.VERSION.SDK_INT < 33) return
         if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==

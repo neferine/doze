@@ -21,6 +21,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -53,13 +54,20 @@ import java.io.File
 import java.util.Locale
 
 /**
- * Actions are icons, not words (design system principle 4): a bell opens the notification settings, a
- * bin clears the cache or the listening history - after a short yes/no confirmation. Sections are
- * separated by spacing alone, one title/body rhythm throughout.
+ * Settings (QA-17): every row is actionable or clearly informational.
+ *
+ * Actions are icons, not words (design system principle 4): a bell opens the
+ * notification settings, a bin clears the cache or the listening history -
+ * after a short yes/no confirmation. Sections are separated by spacing alone,
+ * one title/body rhythm throughout.
  */
 @OptIn(coil.annotation.ExperimentalCoilApi::class)
 @Composable
-fun SettingsScreen(container: AppContainer, onBack: () -> Unit) {
+fun SettingsScreen(
+    container: AppContainer,
+    onBack: () -> Unit,
+    onCheckForUpdates: () -> Unit = {},
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var quality by remember { mutableStateOf(AudioQuality.AUTO) }
@@ -106,6 +114,7 @@ fun SettingsScreen(container: AppContainer, onBack: () -> Unit) {
 
         SectionGap()
 
+        // ---- Notifications (QA-05): state + path back to system settings.
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 SectionTitle("Notifications")
@@ -182,6 +191,7 @@ fun SettingsScreen(container: AppContainer, onBack: () -> Unit) {
 
         SectionGap()
 
+        // ---- Listening history (QA-17 §5): resets stats/history/Most played.
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 SectionTitle("Listening history")
@@ -197,6 +207,20 @@ fun SettingsScreen(container: AppContainer, onBack: () -> Unit) {
                 buttonSize = 44.dp,
                 onClick = { showClearHistory = true },
             )
+        }
+
+        SectionGap()
+
+        // ---- Updates: current version + a manual check (a check also runs on launch).
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                SectionTitle("Updates")
+                SectionBody(
+                    "Doze ${BuildConfig.VERSION_NAME}. New releases are checked on launch and offered here as an install prompt."
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            TextButton(onClick = onCheckForUpdates) { Text("Check") }
         }
 
         SectionGap()
@@ -253,9 +277,7 @@ fun SettingsScreen(container: AppContainer, onBack: () -> Unit) {
     }
 }
 
-/**
- * One consistent gap between Settings sections.
- */
+/** One consistent gap between Settings sections. */
 @Composable
 private fun SectionGap() {
     Spacer(Modifier.height(28.dp))

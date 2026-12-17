@@ -13,9 +13,9 @@ import java.util.Locale
 import kotlin.math.abs
 
 /**
- * The name-matching lyric databases, one function each, all returning [LyricLine]s or null. The
- * repository races them and takes the highest priority answer, so each one only has to do its own
- * lookup honestly.
+ * The name-matching lyric databases, one function each, all returning
+ * [LyricLine]s or null. The repository races them and takes the highest
+ * priority answer, so each one only has to do its own lookup honestly.
  */
 
 // ------------------------------------------------ shared name matching ---
@@ -29,21 +29,18 @@ private val ARTIST_SEPARATORS = Regex(
     RegexOption.IGNORE_CASE,
 )
 
-/**
- * Accent-free, lower case, letters and digits only: "ROSÉ" matches "rose".
- */
+/** Accent-free, lower case, letters and digits only: "ROSÉ" matches "rose". */
 private fun String.matchKey(): String = Normalizer.normalize(this, Normalizer.Form.NFD)
     .replace(COMBINING, "")
     .lowercase(Locale.ROOT)
     .replace(WHITESPACE, " ")
     .trim()
 
+/** "Song (Live) - 2011 Remaster" -> "song". Brackets and " - " suffixes are baggage. */
 internal fun String.lyricsTitleCore(): String =
     BRACKETED.replace(this, " ").substringBefore(" - ").matchKey().ifBlank { matchKey() }
 
-/**
- * The words in a title's brackets that name a different recording, not a different label.
- */
+/** The words in a title's brackets that name a different recording, not a different label. */
 internal fun String.lyricsVersionWords(): Set<String> {
     val extras = BRACKETED.findAll(this).joinToString(" ") { it.value } + " " + substringAfter(" - ", "")
     return extras.matchKey().split(' ').filter { it in VERSION_WORDS }.toSet()
@@ -53,9 +50,9 @@ internal fun String.lyricsArtists(): Set<String> =
     ARTIST_SEPARATORS.split(this).map { it.matchKey() }.filter { it.isNotEmpty() }.toSet()
 
 /**
- * Whether a database hit is this recording rather than merely this song name. Every test is a
- * requirement: a miss just lets the next source answer, while the wrong words scrolling under the
- * right song is not recoverable.
+ * Whether a database hit is this recording rather than merely this song name.
+ * Every test is a requirement: a miss just lets the next source answer, while
+ * the wrong words scrolling under the right song is not recoverable.
  */
 internal fun sameRecording(
     query: LyricsQuery,
@@ -79,9 +76,7 @@ internal fun sameRecording(
     return true
 }
 
-/**
- * Closest in length to what is playing - the tie-breaker between valid hits.
- */
+/** Closest in length to what is playing - the tie-breaker between valid hits. */
 internal fun durationDistance(query: LyricsQuery, hitDurationSeconds: Double?): Double =
     if (query.durationMs > 0 && hitDurationSeconds != null) {
         abs(hitDurationSeconds - query.durationMs / 1000.0)
@@ -89,9 +84,7 @@ internal fun durationDistance(query: LyricsQuery, hitDurationSeconds: Double?): 
         0.0
     }
 
-/**
- * YouTube titles carry credits and packaging labels; databases index the song name.
- */
+/** YouTube titles carry credits and packaging labels; databases index the song name. */
 internal fun String.lyricsSearchTitle(): String =
     replace(CREDIT_NOISE, " ")
         .replace(CREDIT_TAIL, " ")
@@ -99,9 +92,7 @@ internal fun String.lyricsSearchTitle(): String =
         .trim()
         .ifBlank { this }
 
-/**
- * "Artist - Topic" is YouTube's auto-generated channel, not the artist.
- */
+/** "Artist - Topic" is YouTube's auto-generated channel, not the artist. */
 internal fun String.lyricsSearchArtist(): String =
     removeSuffix(" - Topic").trim().ifBlank { this }
 
@@ -111,9 +102,7 @@ private val CREDIT_NOISE = Regex(
 )
 private val CREDIT_TAIL = Regex("""\s+(?:feat|ft|featuring)\.?\s+.*$""", RegexOption.IGNORE_CASE)
 
-/**
- * Bracket words that make it a different recording rather than a different release.
- */
+/** Bracket words that make it a different recording rather than a different release. */
 private val VERSION_WORDS = setOf(
     "live", "remix", "remixed", "mix", "acoustic", "unplugged", "instrumental",
     "karaoke", "cappella", "acapella", "demo", "edit", "version", "cover",
@@ -123,9 +112,10 @@ private val VERSION_WORDS = setOf(
 // -------------------------------------------------------- LRCLIB ---
 
 /**
- * LRCLIB - free, key-less, community-maintained, always line-synced at best. Exact `get` keyed on
- * title + artist + duration first, then the fuzzy `search` (YouTube titles carry "(From ...)" noise
- * the exact endpoint won't match), preferring the hit closest in length.
+ * LRCLIB - free, key-less, community-maintained, always line-synced at best.
+ * Exact `get` keyed on title + artist + duration first, then the fuzzy
+ * `search` (YouTube titles carry "(From ...)" noise the exact endpoint won't
+ * match), preferring the hit closest in length.
  */
 internal suspend fun lrcLibLyrics(query: LyricsQuery): List<LyricLine>? {
     val title = query.title.lyricsSearchTitle()
@@ -161,9 +151,9 @@ internal suspend fun lrcLibLyrics(query: LyricsQuery): List<LyricLine>? {
 private val ISRC = Regex("""[A-Z]{2}[A-Z0-9]{3}\d{7}""")
 
 /**
- * Lrc.red - Apple Music TTML filed by ISRC, so a hit is the recording itself and cannot be the wrong
- * edit. Its free-text search ranks a live cut above the song, so hits are matched rather than trusted
- * in order.
+ * lrc.red - Apple Music TTML filed by ISRC, so a hit is the recording itself
+ * and cannot be the wrong edit. Its free-text search ranks a live cut above
+ * the song, so hits are matched rather than trusted in order.
  */
 internal suspend fun lrcRedLyrics(query: LyricsQuery): List<LyricLine>? {
     val body = LyricsHttp.get(
@@ -186,9 +176,9 @@ internal suspend fun lrcRedLyrics(query: LyricsQuery): List<LyricLine>? {
 // --------------------------------------------------- BiniLyrics ---
 
 /**
- * BiniLyrics - the same Apple TTML catalogue as lrc.red, but with a matcher that answers to the
- * recording (it reports an ISRC), which is why it can find tracks the other hosts miss outside the
- * English catalogue.
+ * BiniLyrics - the same Apple TTML catalogue as lrc.red, but with a matcher
+ * that answers to the recording (it reports an ISRC), which is why it can
+ * find tracks the other hosts miss outside the English catalogue.
  */
 internal suspend fun biniLyricsLyrics(query: LyricsQuery): List<LyricLine>? {
     val seconds = (query.durationMs / 1000).takeIf { it > 0 }
@@ -222,8 +212,8 @@ internal suspend fun biniLyricsLyrics(query: LyricsQuery): List<LyricLine>? {
 // --------------------------------------------------- BetterLyrics ---
 
 /**
- * BetterLyrics - Apple TTML (word-timed) from the backend behind the YouTube Music browser extension.
- * One key-less call, no track-id lookup.
+ * BetterLyrics - Apple TTML (word-timed) from the backend behind the YouTube
+ * Music browser extension. One key-less call, no track-id lookup.
  */
 internal suspend fun betterLyricsLyrics(query: LyricsQuery): List<LyricLine>? {
     val seconds = (query.durationMs / 1000).takeIf { it > 0 }
@@ -253,9 +243,10 @@ private val LYRICS_PLUS_MIRRORS = listOf(
 @Volatile private var lyricsPlusLastGood: String? = null
 
 /**
- * LyricsPlus - the YouLy+ backend, aggregating Apple/QQ/Musixmatch with the finest-grained timing of
- * the lot. Hosted on volunteer mirrors that come and go, so every mirror is asked at once and the
- * first real answer wins; the winner is remembered for the next track.
+ * LyricsPlus - the YouLy+ backend, aggregating Apple/QQ/Musixmatch with the
+ * finest-grained timing of the lot. Hosted on volunteer mirrors that come and
+ * go, so every mirror is asked at once and the first real answer wins; the
+ * winner is remembered for the next track.
  */
 internal suspend fun lyricsPlusLyrics(query: LyricsQuery): List<LyricLine>? {
     val hosts = lyricsPlusLastGood?.let { good -> listOf(good) + LYRICS_PLUS_MIRRORS.filterNot { it == good } }
@@ -316,7 +307,8 @@ private fun parseLyricsPlus(body: String): List<LyricLine>? {
 // -------------------------------------------------------- Unison ---
 
 /**
- * Unison - listener-contributed. Thin and uneven, but occasionally the only place a track exists.
+ * Unison - listener-contributed. Thin and uneven, but occasionally the only
+ * place a track exists. It says which shape each entry is: TTML, LRC or plain.
  */
 internal suspend fun unisonLyrics(query: LyricsQuery): List<LyricLine>? {
     val seconds = (query.durationMs / 1000).takeIf { it > 0 }
@@ -344,8 +336,10 @@ internal suspend fun unisonLyrics(query: LyricsQuery): List<LyricLine>? {
 // -------------------------------------------------------- KuGou ---
 
 /**
- * KuGou - a Chinese catalogue that also carries a lot of English and Hindi tracks the Apple hosts
- * don't. Three chained calls: find the song's hash, find lyric candidates for it, download the winner.
+ * KuGou - a Chinese catalogue that also carries a lot of English and Hindi
+ * tracks the Apple hosts don't. Three chained calls: find the song's hash,
+ * find lyric candidates for it, download the winner. Search by keyword alone
+ * is the fallback for whatever the hash route misses.
  */
 internal suspend fun kugouLyrics(query: LyricsQuery): List<LyricLine>? {
     val keyword = buildString {
@@ -368,10 +362,12 @@ internal suspend fun kugouLyrics(query: LyricsQuery): List<LyricLine>? {
 }
 
 /**
- * KuGou's lyric files open and close with uncredited lines - the track credit ("Artist - Album"),
- * songwriter, composer - that carry a real timestamp and would otherwise be sung as the first and last
- * lines. Cut "label: value" lines from either end, and a leading "artist - album" credit, within the
- * first/last 30 lines so a lyric that happens to contain a colon deep in the song is left alone.
+ * KuGou's lyric files open and close with uncredited lines - the track credit
+ * ("Artist - Album"), songwriter, composer - that carry a real timestamp and
+ * would otherwise be sung as the first and last lines. Cut "label: value"
+ * lines from either end, and a leading "artist - album" credit, within the
+ * first/last 30 lines so a lyric that happens to contain a colon deep in the
+ * song is left alone.
  */
 private fun String.stripKugouCredits(artist: String): String {
     val stamped = Regex("""\[\d{2}:\d{2}[.:]\d{2,3}].*""")
@@ -465,9 +461,7 @@ private suspend fun kugouDownload(candidate: KugouCandidate): String? {
     return runCatching { String(Base64.getDecoder().decode(content), Charsets.UTF_8) }.getOrNull()
 }
 
-/**
- * A song with no words gets a stamped "pure music, please enjoy" - that is no lyrics.
- */
+/** A song with no words gets a stamped "pure music, please enjoy" - that is no lyrics. */
 internal fun isInstrumentalNotice(text: String): Boolean {
     val lines = text.lineSequence()
         .map { it.replace(Regex("""\[\d{2}:\d{2}\.\d{2,3}]"""), "").trim() }
@@ -476,9 +470,7 @@ internal fun isInstrumentalNotice(text: String): Boolean {
     return lines.isNotEmpty() && lines.all { Regex("""纯音乐.*欣赏""").containsMatchIn(it) }
 }
 
-/**
- * The same notice once parsed, from whichever source relays KuGou's or QQ's catalogue.
- */
+/** The same notice once parsed, from whichever source relays KuGou's or QQ's catalogue. */
 internal fun isInstrumentalNotice(lines: List<LyricLine>): Boolean {
     val sung = lines.map { it.text.trim() }.filter { it.isNotEmpty() }
     return sung.isNotEmpty() && sung.all { Regex("""纯音乐.*欣赏""").containsMatchIn(it) }

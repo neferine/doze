@@ -17,12 +17,10 @@ import kotlinx.serialization.json.buildJsonObject
 import java.net.URLDecoder
 import java.security.MessageDigest
 
-/**
- * Raw HTTP layer. Throws on transport/HTTP errors; callers map to UI errors (never crash silently).
- */
+/** Raw HTTP layer. Throws on transport/HTTP errors; callers map to UI errors (never crash silently). */
 class InnerTube(
     private val http: HttpClient = HttpClient(OkHttp) {
-        install(ContentNegotiation) { /* We parse JsonObject manually; keeps unknown fields */ }
+        install(ContentNegotiation) { /* we parse JsonObject manually; keeps unknown fields */ }
     },
     private val json: Json = Json { ignoreUnknownKeys = true },
 ) {
@@ -31,9 +29,7 @@ class InnerTube(
         const val ORIGIN = "https://music.youtube.com"
         const val VISITOR_DATA_URL = "https://music.youtube.com/sw.js_data"
 
-        /**
-         * SAPISID value from a Cookie header string (SAPISID preferred, __Secure-3PAPISID fallback).
-         */
+        /** SAPISID value from a Cookie header string (SAPISID preferred, __Secure-3PAPISID fallback). */
         fun sapisidValue(cookie: String?): String? {
             if (cookie.isNullOrBlank()) return null
             val entries = cookie.split(';').mapNotNull { part ->
@@ -46,8 +42,8 @@ class InnerTube(
         }
 
         /**
-         * `Authorization: SAPISIDHASH <ts>_<sha1("<ts> <SAPISID> <origin>")>` for [cookie], or null when the
-         * cookie carries no SAPISID (guest requests send no auth headers).
+         * `Authorization: SAPISIDHASH <ts>_<sha1("<ts> <SAPISID> <origin>")>` for [cookie],
+         * or null when the cookie carries no SAPISID (guest requests send no auth headers).
          */
         fun sapisidHash(
             cookie: String?,
@@ -63,6 +59,9 @@ class InnerTube(
 
     /**
      * POST [endpoint] as [client] persona. [body] must already contain `context`.
+     * When [cookie] is present (signed in) it is sent as the Cookie header plus the
+     * SAPISIDHASH Authorization header; guests (null cookie) send neither, unchanged.
+     * Returns parsed JSON, or an `{"error":...}` object as-is so callers can surface status/reason.
      */
     suspend fun post(
         client: YouTubeClient,
@@ -90,8 +89,8 @@ class InnerTube(
     }
 
     /**
-     * Fetch a fresh visitorData token from sw.js_data. Accepts any token starting with "Cg" (not only
-     * "Cgt…").
+     * Fetch a fresh visitorData token from sw.js_data. Accepts any token starting with "Cg"
+     * (not only "Cgt…"). Returns null if none found (requests then go without it).
      */
     suspend fun fetchVisitorData(): String? {
         val text = runCatching { http.get(VISITOR_DATA_URL).bodyAsText() }.getOrNull() ?: return null
@@ -99,9 +98,7 @@ class InnerTube(
         return runCatching { URLDecoder.decode(raw, "UTF-8") }.getOrDefault(raw)
     }
 
-    /**
-     * Build the standard Innertube context.client object for [client].
-     */
+    /** Build the standard Innertube context.client object for [client]. */
     fun context(
         client: YouTubeClient,
         visitorData: String?,

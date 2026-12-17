@@ -18,8 +18,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
- * Load artwork and return its darkened average color (for gradient backgrounds). Used by the full
- * player background and the Library header band.
+ * Load artwork and return its darkened average color (for gradient backgrounds).
+ * Used by the full player background and the Library header band.
+ * Returns null while loading or on failure (callers fall back to theme colors).
  */
 @Composable
 fun rememberDominantColor(url: String?): Color? {

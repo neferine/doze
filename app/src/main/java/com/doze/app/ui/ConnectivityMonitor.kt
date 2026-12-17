@@ -9,8 +9,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 
 /**
- * Live connectivity state for the offline bar and back-online floater. Wraps ConnectivityManager's
- * default-network callback.
+ * Live connectivity state for the offline bar and back-online floater.
+ * Wraps ConnectivityManager's default-network callback. MainActivity owns start/stop.
  */
 class ConnectivityMonitor(context: Context) {
     var isOnline by mutableStateOf(hasInternet(context))
@@ -19,6 +19,10 @@ class ConnectivityMonitor(context: Context) {
     private val connectivityManager =
         context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
 
+    // Track the current default network by identity. Re-querying getActiveNetwork()
+    // inside onLost can return the just-lost network from the app-side cache and
+    // leave the state stuck at online (found in M5 phone verification, dumpsys
+    // showed "Active default network: none" while the app still thought online).
     private var activeNetwork: Network? = connectivityManager.activeNetwork
 
     private val callback = object : ConnectivityManager.NetworkCallback() {

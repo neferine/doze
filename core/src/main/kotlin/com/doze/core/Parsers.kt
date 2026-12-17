@@ -19,9 +19,7 @@ private fun JsonObject?.lng(key: String): Long? =
 
 private fun JsonObject?.obj(key: String): JsonObject? = this?.get(key) as? JsonObject
 
-/**
- * Depth-first collect every object that has [key] (its value is appended via [visit]).
- */
+/** Depth-first collect every object that has [key] (its value is appended via [visit]). */
 private fun collect(root: JsonElement, key: String, out: MutableList<JsonObject>) {
     when (root) {
         is JsonArray -> root.forEach { collect(it, key, out) }
@@ -39,14 +37,13 @@ private fun hasKeyDeep(root: JsonElement, key: String): Boolean = when (root) {
     else -> false
 }
 
-/**
- * Concatenate all `runs[].text` under this element (titles/bylines are run-based).
- */
+/** Concatenate all `runs[].text` under this element (titles/bylines are run-based). */
 private fun runsText(el: JsonElement?): String {
     val runs = (el as? JsonObject)?.get("runs") as? JsonArray ?: return ""
     return runs.mapNotNull { ((it as? JsonObject)?.get("text") as? JsonPrimitive)?.contentOrNull }.joinToString("")
 }
 
+/** One text run with its navigation endpoint resolved (A1 taxonomy signals). */
 private data class RunInfo(
     val text: String,
     val browseId: String? = null,
@@ -55,18 +52,14 @@ private data class RunInfo(
     val browseParams: String? = null,
 )
 
-/**
- * Runs of flex column [i], keeping each run's browse/watch endpoint.
- */
+/** Runs of flex column [i], keeping each run's browse/watch endpoint. */
 private fun colRuns(item: JsonObject, i: Int): List<RunInfo> {
     val cols = item.get("flexColumns") as? JsonArray
     val col = ((cols?.getOrNull(i) as? JsonObject)?.get("musicResponsiveListItemFlexColumnRenderer") as? JsonObject)
     return runsOf(col?.get("text"))
 }
 
-/**
- * Runs under a `{runs:[...]}` element (titles/subtitles of cards, two-row items), with endpoints.
- */
+/** Runs under a `{runs:[...]}` element (titles/subtitles of cards, two-row items), with endpoints. */
 private fun runsOf(el: JsonElement?): List<RunInfo> {
     val runs = (el as? JsonObject)?.get("runs") as? JsonArray ?: return emptyList()
     return runs.mapNotNull { runEl ->
@@ -84,9 +77,7 @@ private fun runsOf(el: JsonElement?): List<RunInfo> {
     }
 }
 
-/**
- * Artist refs from subtitle runs pointing at a channel/artist (shared by row/card parsers).
- */
+/** Artist refs from subtitle runs pointing at a channel/artist (shared by row/card parsers). */
 private fun artistRefsFrom(runs: List<RunInfo>): List<ArtistRef> = runs.filter { run ->
     val id = run.browseId ?: return@filter false
     val isArtistDest = run.pageType?.let { it.contains("ARTIST") || it.contains("CHANNEL") } == true
@@ -94,9 +85,7 @@ private fun artistRefsFrom(runs: List<RunInfo>): List<ArtistRef> = runs.filter {
     (isArtistDest || (notOtherColumn && id.startsWith("UC"))) && run.text.isNotBlank()
 }.map { ArtistRef(it.text.trim(), it.browseId) }
 
-/**
- * Badge icon types collected anywhere under [root] (explicit/live markers).
- */
+/** Badge icon types collected anywhere under [root] (explicit/live markers). */
 private fun badgesOf(root: JsonObject): List<String> {
     val badgeObjs = mutableListOf<JsonObject>()
     collect(root, "musicInlineBadgeRenderer", badgeObjs)
@@ -106,9 +95,7 @@ private fun badgesOf(root: JsonObject): List<String> {
     }
 }
 
-/**
- * First string value stored under [key] anywhere below [root] (document order).
- */
+/** First string value stored under [key] anywhere below [root] (document order). */
 private fun firstStringValue(root: JsonElement, key: String): String? {
     when (root) {
         is JsonArray -> for (el in root) firstStringValue(el, key)?.let { return it }
@@ -121,9 +108,7 @@ private fun firstStringValue(root: JsonElement, key: String): String? {
     return null
 }
 
-/**
- * All string values stored under [key] anywhere below [root] (document order, may repeat).
- */
+/** All string values stored under [key] anywhere below [root] (document order, may repeat). */
 private fun allStringValues(root: JsonElement, key: String, out: MutableList<String> = mutableListOf()): List<String> {
     when (root) {
         is JsonArray -> root.forEach { allStringValues(it, key, out) }
@@ -136,18 +121,14 @@ private fun allStringValues(root: JsonElement, key: String, out: MutableList<Str
     return out
 }
 
-/**
- * "3:34" / "1:02:03" -> milliseconds; null when unparseable.
- */
+/** "3:34" / "1:02:03" -> milliseconds; null when unparseable. */
 private fun parseDurationMs(text: String?): Long? {
     val parts = text?.trim()?.split(':') ?: return null
     if (parts.size !in 2..3 || parts.any { it.toLongOrNull() == null }) return null
     return parts.fold(0L) { acc, p -> acc * 60 + (p.toLong() * 1000) }
 }
 
-/**
- * Shelf header title when [el] carries a carousel/shelf header renderer below it, else null.
- */
+/** Shelf header title when [el] carries a carousel/shelf header renderer below it, else null. */
 private fun shelfTitleOf(el: JsonObject): String? {
     el.obj("musicCarouselShelfRenderer")?.obj("header")
         ?.obj("musicCarouselShelfBasicHeaderRenderer")?.let { runsText(it["title"]).ifBlank { null }?.let { t -> return t } }
@@ -185,16 +166,18 @@ private fun firstBrowseId(el: JsonElement?): String? {
     return found.firstOrNull()?.str("browseId")
 }
 
-/**
- * Items parsed under one shelf/section header (browse carousels); [title] is null outside shelves.
- */
+/** Items parsed under one shelf/section header (browse carousels); [title] is null outside shelves. */
 data class ItemSection(val title: String?, val items: List<SongItem>)
 
-/**
- * A browse page: optional immersive header (artist/album hero) plus its shelf sections.
- */
+/** A browse page: optional immersive header (artist/album hero) plus its shelf sections. */
 data class BrowsePage(val header: SongItem?, val sections: List<ItemSection>)
 
+/**
+ * Shared parser for search and browse responses (v2, A1): every musicResponsiveListItemRenderer row,
+ * in order, with taxonomy signals captured — run endpoints (artist/album browseIds), `musicVideoType`,
+ * badges, duration, and the shelf title the row sits under. Playable rows carry a videoId;
+ * album/artist/playlist rows carry their destination browseId instead.
+ */
 fun parseResponsiveItems(root: JsonObject, sectionTitle: String? = null): List<SongItem> {
     val items = mutableListOf<JsonObject>()
     collect(root, "musicResponsiveListItemRenderer", items)
@@ -207,14 +190,12 @@ fun parseResponsiveItems(root: JsonObject, sectionTitle: String? = null): List<S
     }
 }
 
-/**
- * Parse one responsive row into a fully classified [SongItem] (signals folded into [SongItem.kind]).
- */
+/** Parse one responsive row into a fully classified [SongItem] (signals folded into [SongItem.kind]). */
 private fun parseResponsiveItem(item: JsonObject, sectionTitle: String?): SongItem? {
     fun colText(i: Int): String = colRuns(item, i).joinToString("") { it.text }
     val videoId = colRuns(item, 0).firstOrNull { it.videoId != null }?.videoId ?: firstVideoId(item)
-    // Destination: the row's own navigation endpoint first, then the title run's, then any browse id. Only
-    // exposed as browseId when there is no videoId (song rows link artists/albums in their runs).
+    // Destination: the row's own navigation endpoint first, then the title run's, then any browse id.
+    // Only exposed as browseId when there is no videoId (song rows link artists/albums in their runs).
     val navBrowse = item.obj("navigationEndpoint")?.obj("browseEndpoint")
     val destBrowseId = navBrowse?.str("browseId")
         ?: colRuns(item, 0).firstOrNull { it.browseId != null }?.browseId
@@ -257,6 +238,11 @@ private fun parseResponsiveItem(item: JsonObject, sectionTitle: String?): SongIt
     return raw.copy(kind = raw.classifiedKind)
 }
 
+/**
+ * Parse one `musicTwoRowItemRenderer` card (browse carousels: albums, singles, videos, related
+ * artists). The card's own navigationEndpoint carries the destination browse/watch target;
+ * the title run usually repeats it. Subtitle text is the byline ("Single • 2026", "2023", views…).
+ */
 private fun parseTwoRowItem(item: JsonObject, sectionTitle: String?): SongItem? {
     val titleRuns = runsOf(item.get("title"))
     val subtitleRuns = runsOf(item.get("subtitle"))
@@ -292,6 +278,13 @@ private fun parseTwoRowItem(item: JsonObject, sectionTitle: String?): SongItem? 
     return raw.copy(kind = raw.classifiedKind)
 }
 
+/**
+ * Parse a `musicCardShelfRenderer` top card (search's main-result artist/album card). Without this
+ * the exact artist a user searched for never appeared as a row (A1.1 fix). Only catalogue cards
+ * (browse destination) are emitted: song top-cards carry a watch destination and no browseId —
+ * emitting them would add a phantom unplayable duplicate of their `contents` song, which the
+ * section walk parses separately right after the card anyway.
+ */
 private fun parseCardItem(card: JsonObject, sectionTitle: String?): SongItem? {
     val titleRuns = runsOf(card.get("title"))
     val subtitleRuns = runsOf(card.get("subtitle"))
@@ -315,9 +308,9 @@ private fun parseCardItem(card: JsonObject, sectionTitle: String?): SongItem? {
 }
 
 /**
- * Parse a response into shelf sections, preserving order: items under a carousel/shelf header carry
- * that header as their section title ([ItemSection.title] repeats it for grouping). Items outside any
- * shelf form a trailing section with a null title.
+ * Parse a response into shelf sections, preserving order: items under a carousel/shelf header
+ * carry that header as their section title ([ItemSection.title] repeats it for grouping).
+ * Items outside any shelf form a trailing section with a null title. Duplicates are dropped.
  */
 fun parseSections(root: JsonObject): List<ItemSection> {
     val flat = mutableListOf<SongItem>()
@@ -344,9 +337,7 @@ fun parseSections(root: JsonObject): List<ItemSection> {
     return flat.groupBy { it.sectionTitle }.entries.map { (title, items) -> ItemSection(title, items) }
 }
 
-/**
- * Largest thumbnail url under [root] (widest thumbnails entry) — immersive hero banners.
- */
+/** Largest thumbnail url under [root] (widest thumbnails entry) — immersive hero banners. */
 private fun largestThumbnailUrl(root: JsonElement?): String? {
     root ?: return null
     var bestUrl: String? = null
@@ -370,25 +361,22 @@ private fun largestThumbnailUrl(root: JsonElement?): String? {
     return bestUrl
 }
 
+/** One mood/genre category tile destination (A2 Categories): title + browse target + tile color. */
 data class CategoryItem(
     val title: String,
     val browseId: String,
     val params: String? = null,
-    /**
-     * Unsigned ARGB from `solid.leftStripeColor`, as a positive Long (0xAARRGGBB).
-     */
+    /** Unsigned ARGB from `solid.leftStripeColor`, as a positive Long (0xAARRGGBB). */
     val colorArgb: Long? = null,
 )
 
-/**
- * A titled group of category tiles (e.g. "Moods & moments", "Genres").
- */
+/** A titled group of category tiles (e.g. "Moods & moments", "Genres"). */
 data class CategoryGroup(val title: String?, val items: List<CategoryItem>)
 
 /**
- * Parse mood/genre category tiles from a browse response (FEmusic_moods_and_genres page grids, or the
- * Explore page's Moods carousel): `musicNavigationButtonRenderer` buttons grouped by the nearest
- * grid/shelf header title, in document order.
+ * Parse mood/genre category tiles from a browse response (FEmusic_moods_and_genres page grids,
+ * or the Explore page's Moods carousel): `musicNavigationButtonRenderer` buttons grouped by the
+ * nearest grid/shelf header title, in document order.
  */
 fun parseCategories(root: JsonObject): List<CategoryGroup> {
     val flat = mutableListOf<Pair<String?, CategoryItem>>()
@@ -426,8 +414,10 @@ fun parseCategories(root: JsonObject): List<CategoryGroup> {
 }
 
 /**
- * Parse the page header (artist/album/category hero) from a browse response: title,
- * monthly-audience/subtitle line, and the widest banner thumbnail. Null when absent.
+ * Parse the page header (artist/album/category hero) from a browse response:
+ * title, monthly-audience/subtitle line, and the widest banner thumbnail. Null when absent.
+ * Covers immersive (artist), responsive (album: subtitle + secondSubtitle + strapline artist),
+ * visual, and plain header renderers.
  */
 fun parseBrowseHeader(root: JsonObject): SongItem? {
     val header = mutableListOf<JsonObject>()
@@ -451,26 +441,19 @@ fun parseBrowseHeader(root: JsonObject): SongItem? {
     )
 }
 
-/**
- * Parse a browse response into header + sections (artist/album pages).
- */
+/** Parse a browse response into header + sections (artist/album pages). */
 fun parseBrowsePage(root: JsonObject): BrowsePage = BrowsePage(parseBrowseHeader(root), parseSections(root))
 
-/**
- * Parse a search response into catalogue items (songs plus album/artist/playlist rows).
- */
+/** Parse a search response into catalogue items (songs plus album/artist/playlist rows). */
 fun parseSearch(root: JsonObject): List<SongItem> = parseSections(root).flatMap { it.items }
 
+/** Parse a browse (home feed) response into sections, preserving shelf titles/order (A1 v2). */
 fun parseBrowseSections(root: JsonObject): List<ItemSection> = parseSections(root)
 
-/**
- * Parse a browse (home feed) response into catalogue items; playable songs carry videoIds.
- */
+/** Parse a browse (home feed) response into catalogue items; playable songs carry videoIds. */
 fun parseBrowse(root: JsonObject): List<SongItem> = parseSections(root).flatMap { it.items }
 
-/**
- * Parse player response. Audio formats keep their plain `url` only (ciphered ones become null).
- */
+/** Parse player response. Audio formats keep their plain `url` only (ciphered ones become null). */
 fun parsePlayer(root: JsonObject): PlayerResult {
     val playability = root.obj("playabilityStatus")
     val reason = playability.str("reason")
@@ -503,11 +486,9 @@ fun parsePlayer(root: JsonObject): PlayerResult {
     )
 }
 
-/**
- * Parse a `next` (watch-next/queue) response: playlistPanelVideoRenderer items + selected index.
- * Byline runs carry artist/album endpoints (captured as refs); queue rows classify as songs via the
- * playable+artist fallback unless a stronger signal says otherwise.
- */
+/** Parse a `next` (watch-next/queue) response: playlistPanelVideoRenderer items + selected index.
+ *  Byline runs carry artist/album endpoints (captured as refs); queue rows classify as songs
+ *  via the playable+artist fallback unless a stronger signal says otherwise. */
 fun parseNext(root: JsonObject): NextResult {
     val panels = mutableListOf<JsonObject>()
     collect(root, "playlistPanelVideoRenderer", panels)
@@ -554,9 +535,7 @@ fun parseNext(root: JsonObject): NextResult {
     )
 }
 
-/**
- * Parse get_search_suggestions response into plain suggestion strings.
- */
+/** Parse get_search_suggestions response into plain suggestion strings. */
 fun parseSuggestions(root: JsonObject): List<String> {
     val found = mutableListOf<JsonObject>()
     collect(root, "searchSuggestionRenderer", found)

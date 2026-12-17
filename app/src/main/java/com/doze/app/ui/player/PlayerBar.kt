@@ -41,6 +41,11 @@ import com.doze.app.ui.components.PressableIconButton
 import com.doze.app.ui.components.rememberDominantColor
 import kotlinx.coroutines.delay
 
+/**
+ * Persistent mini-player, Deezer-style: artwork-tinted background, artwork + title/artist,
+ * heart and play/pause only. Tap opens the full player; a horizontal swipe skips
+ * (left→right = previous, right→left = next).
+ */
 @Composable
 fun PlayerBar(
     connection: PlayerConnection,
@@ -62,6 +67,7 @@ fun PlayerBar(
         }
     }
 
+    // Deezer-style: the bar takes its colour from the artwork (darkened for legibility).
     val dominant = rememberDominantColor(connection.currentArtworkUrl)
     val targetBackground = dominant?.let { lerp(MaterialTheme.colorScheme.surface, it, 0.55f) }
         ?: MaterialTheme.colorScheme.surface
@@ -82,8 +88,9 @@ fun PlayerBar(
                 modifier = Modifier.fillMaxWidth()
                     .clickable { onBarClick() }
                     .pointerInput(connection) {
-                        // Horizontal swipe = skip. detectHorizontalDragGestures consumes the movement past touch slop, which
-                        // cancels the tap above - so tap (open player) and swipe (prev/next) never both fire.
+                        // Horizontal swipe = skip. detectHorizontalDragGestures consumes
+                        // the movement past touch slop, which cancels the tap above - so
+                        // tap (open player) and swipe (prev/next) never both fire.
                         var total = 0f
                         detectHorizontalDragGestures(
                             onDragEnd = {

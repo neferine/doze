@@ -59,6 +59,11 @@ import com.doze.core.ArtistRef
 import com.doze.core.SongItem
 import com.doze.core.highResArtworkUrl
 
+/**
+ * Album/playlist collection page (A2): full-bleed artwork hero with title/subtitle overlaid,
+ * Play + Shuffle actions, the track list, and a "more albums" shelf. Also used for remote
+ * playlists from Categories (same browse shape). Z-order/back handled by the parent overlay.
+ */
 @Composable
 fun AlbumScreen(
     container: AppContainer,
@@ -113,7 +118,7 @@ fun AlbumScreen(
                         )
                     )
                 )
-                // Top scrim for status icons/back legibility on light artwork.
+                // QA-20: top scrim for status icons/back legibility on light artwork.
                 Box(
                     modifier = Modifier.fillMaxWidth().height(96.dp).align(Alignment.TopStart)
                         .background(
@@ -147,7 +152,8 @@ fun AlbumScreen(
                     val subtitle = header.subtitle.ifBlank { artistRef?.name.orEmpty() }
                     if (subtitle.isNotBlank()) {
                         Spacer(Modifier.height(4.dp))
-                        // The metadata line is inert text; the artist is a separate, visibly tappable link below it.
+                        // QA-28: the metadata line is inert text; the artist is a
+                        // separate, visibly tappable link below it.
                         Text(
                             text = subtitle,
                             style = MaterialTheme.typography.bodyMedium,

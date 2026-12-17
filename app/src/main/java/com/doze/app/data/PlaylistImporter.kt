@@ -10,47 +10,45 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 
-/**
- * One track read from an external playlist link (title + artist, or an already-matched song).
- */
+/** One track read from an external playlist link (title + artist, or an already-matched song). */
 data class ImportedTrack(
     val title: String,
     val artist: String,
-    /**
-     * Set when the service already gave a playable song (YouTube Music links).
-     */
+    /** Set when the service already gave a playable song (YouTube Music links). */
     val matched: SongItem? = null,
 )
 
-/**
- * A playlist read from an external service link.
- */
+/** A playlist read from an external service link. */
 data class ImportedPlaylist(
     val name: String,
     val tracks: List<ImportedTrack>,
-    /**
-     * Distinct track count before the [PlaylistImporter.MAX_TRACKS] cap.
-     */
+    /** Distinct track count before the [PlaylistImporter.MAX_TRACKS] cap. */
     val originalCount: Int = tracks.size,
 )
 
-/**
- * Service behind a pasted playlist link.
- */
+/** Service behind a pasted playlist link. */
 enum class ImportService { DEEZER, SPOTIFY, YOUTUBE_MUSIC }
 
+/**
+ * Imports a public playlist from a pasted link:
+ * - Deezer `deezer.com/playlist/<id>` - public JSON API, no account needed;
+ * - Spotify `open.spotify.com/playlist/<id>` - public embed page (the API needs OAuth);
+ * - YouTube Music `music.youtube.com/playlist?list=<id>` - innertube browse.
+ * Tracks are matched to playable YouTube Music songs with [YouTube] search; the caller
+ * creates the local playlist from the results. Network reads run on IO.
+ */
 class PlaylistImporter(private val youTube: YouTube) {
 
     /**
-     * Reads the playlist behind [link]. Throws [IllegalArgumentException]/[IllegalStateException] with a
-     * message that can be shown to the user as-is.
+     * Reads the playlist behind [link]. Throws [IllegalArgumentException]/[IllegalStateException]
+     * with a message that can be shown to the user as-is.
      */
     suspend fun fetch(link: String): ImportedPlaylist {
         val trimmed = link.trim()
         var service = detectService(trimmed)
         var url = trimmed
         if (service == null && trimmed.startsWith("http", ignoreCase = true)) {
-
+            // Short links (spotify.link, deezer.page.link) redirect to the real page.
             url = resolveRedirect(trimmed)
             service = detectService(url)
         }
@@ -69,9 +67,7 @@ class PlaylistImporter(private val youTube: YouTube) {
         )
     }
 
-    /**
-     * Match one imported track to a playable song; null when search has no playable result.
-     */
+    /** Match one imported track to a playable song; null when search has no playable result. */
     suspend fun match(track: ImportedTrack): SongItem? {
         track.matched?.let { return it }
         val query = listOf(track.title, track.artist).filter { it.isNotBlank() }.joinToString(" ")
@@ -148,9 +144,7 @@ class PlaylistImporter(private val youTube: YouTube) {
         throw IllegalStateException("The playlist link redirected too many times.")
     }
 
-    /**
-     * Final URL after following redirects (short links), without reading the page.
-     */
+    /** Final URL after following redirects (short links), without reading the page. */
     private suspend fun resolveRedirect(url: String): String = withContext(Dispatchers.IO) {
         var target = URL(url)
         repeat(MAX_REDIRECTS) {
@@ -174,9 +168,7 @@ class PlaylistImporter(private val youTube: YouTube) {
     }
 
     companion object {
-        /**
-         * Track cap per import: every track costs one YouTube Music search.
-         */
+        /** Track cap per import: every track costs one YouTube Music search. */
         const val MAX_TRACKS = 100
         private const val MAX_REDIRECTS = 5
         private const val USER_AGENT =
@@ -192,9 +184,7 @@ internal val SPOTIFY_LINK =
 internal val YOUTUBE_LINK =
     Regex("""(?:music\.)?youtube\.com/.*[?&]list=([A-Za-z0-9_-]+)""", RegexOption.IGNORE_CASE)
 
-/**
- * Service for a playlist link, or null when it is not a supported one.
- */
+/** Service for a playlist link, or null when it is not a supported one. */
 internal fun detectService(link: String): ImportService? = when {
     DEEZER_LINK.containsMatchIn(link) -> ImportService.DEEZER
     SPOTIFY_LINK.containsMatchIn(link) -> ImportService.SPOTIFY
@@ -208,8 +198,8 @@ private fun playlistId(url: String, regex: Regex): String =
 
 /**
  * Spotify's public embed page: playlist name in `<title>`, one `<li data-testid="tracklist-row...">`
- * per track with the title in an `h3.TracklistRow_title` and the artists in `h4.TracklistRow_subtitle`
- * (explicit badge span stripped).
+ * per track with the title in an `h3.TracklistRow_title` and the artists in
+ * `h4.TracklistRow_subtitle` (explicit badge span stripped).
  */
 internal fun parseSpotifyEmbed(html: String): ImportedPlaylist {
     val title = Regex("""<title[^>]*>(.*?)</title>""", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
@@ -242,9 +232,7 @@ private fun spotifyField(block: String, marker: String): String {
         .trim()
 }
 
-/**
- * Decode the HTML entities that appear in Spotify's server-rendered markup.
- */
+/** Decode the HTML entities that appear in Spotify's server-rendered markup. */
 internal fun decodeHtmlEntities(text: String): String = text
     .replace("&amp;", "&")
     .replace("&quot;", "\"")
@@ -260,17 +248,13 @@ internal fun decodeHtmlEntities(text: String): String = text
         match.groupValues[1].toIntOrNull()?.toChar()?.toString() ?: match.value
     }
 
-/**
- * Lowercase, punctuation-free title for match scoring.
- */
+/** Lowercase, punctuation-free title for match scoring. */
 private fun normalizeTitle(title: String): String = title.lowercase()
     .replace(Regex("""[^a-z0-9 ]"""), " ")
     .replace(Regex("\\s+"), " ")
     .trim()
 
-/**
- * How well a candidate title matches the imported one ("FROST MARK" counts as "Frostmark").
- */
+/** How well a candidate title matches the imported one ("FROST MARK" counts as "Frostmark"). */
 private fun titleScore(candidate: String, targetTitle: String): Int {
     val title = normalizeTitle(candidate)
     val compact = title.replace(" ", "")
@@ -283,9 +267,7 @@ private fun titleScore(candidate: String, targetTitle: String): Int {
     }
 }
 
-/**
- * Prefer a matching title and artist over the first search hit.
- */
+/** Prefer a matching title and artist over the first search hit. */
 private fun score(item: SongItem, targetTitle: String, artist: String): Int {
     var score = titleScore(item.title, targetTitle)
     if (artist.isNotBlank() && item.artist.contains(artist, ignoreCase = true)) score += 2

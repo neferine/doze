@@ -100,18 +100,30 @@ import com.doze.app.ui.player.PlayerBar
 import com.doze.app.ui.search.SearchOverlay
 import com.doze.app.ui.search.SearchViewModel
 import com.doze.app.ui.settings.SettingsScreen
+import com.doze.app.ui.updater.UpdateDialog
+import com.doze.app.updater.UpdateChecker
+import com.doze.app.updater.UpdateInfo
+import com.doze.app.updater.UpdateManager
 import com.doze.core.CategoryItem
 import com.doze.core.ItemKind
 import com.doze.core.SongItem
 import com.doze.core.classifiedKind
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private enum class Tab { HOME, LIBRARY }
 
-// Saveable savers so navigation state survives rotation/process death. SongItem/CategoryItem are plain
-// innertube models (not Parcelable), so they are encoded as string lists (browseId, title, thumbnail,
-// subtitle, params, kind).
+/** Compact search panel metrics: must match CompactSongRow/ArtistPinRow (44dp art + 8dp padding each side). */
+private val SearchPanelRowHeight = 60.dp
+
+/** "Recently played" header + Clear action row in the compact search panel. */
+private val SearchRecentHeaderHeight = 52.dp
+
+// QA-06: saveable savers so navigation state survives rotation/process death.
+// SongItem/CategoryItem are plain innertube models (not Parcelable), so they
+// are encoded as string lists (browseId, title, thumbnail, subtitle, params, kind).
 private fun encodeSongItem(item: SongItem): List<String> = listOf(
     item.browseId.orEmpty(),
     item.title,
@@ -167,14 +179,23 @@ private val PlaylistIdSaver = listSaver<Long?, String>(
     restore = { saved -> saved.firstOrNull()?.toLongOrNull() },
 )
 
+/**
+ * App scaffold with layered, animated transitions (M4 polish):
+ * - Persistent header: tab title ("Home"/"Library") left, Settings and Search right;
+ *   tapping Search expands it in place.
+ * - Tabs crossfade/slide. Settings slides in from the right. Search panel expands from the header.
+ * - The full player is an overlay ABOVE the scaffold that slides up when the mini-player is tapped
+ *   and slides back down on Back/close, revealing the exact tab/scroll position underneath.
+ * - The mini-player animates in when a queue appears.
+ */
 @Composable
 fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity: ConnectivityMonitor) {
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     // First-launch boundary.
     var onboarded by remember { mutableStateOf<Boolean?>(null) }
     var showIdentify by remember { mutableStateOf(false) }
-    // Songs whose download is running, so the player can show a spinner on the download action instead of
-    // announcing it in a floater.
+    // A5: songs whose download is running, so the player can show a spinner
+    // on the download action instead of announcing it in a floater.
     val downloadingIds by container.downloader.inFlight.collectAsState()
     val context = androidx.compose.ui.platform.LocalContext.current
     // Identify music needs the mic: ask at the tap, then open the listening overlay.
@@ -211,46 +232,70 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
     val searchViewModel = remember { SearchViewModel(container) }
     val libraryViewModel = remember { LibraryViewModel(container) }
 
-    // Shell navigation state is saveable — rotation and process death restore the same tab/overlay/stack
-    // (playback itself persists in the service).
+    // QA-06: shell navigation state is saveable — rotation and process death
+    // restore the same tab/overlay/stack (playback itself persists in the service).
     var tab by rememberSaveable { mutableStateOf(Tab.HOME) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var showPlayer by rememberSaveable { mutableStateOf(false) }
-    /**
-     * Artist page navigation stack (tapped ARTIST rows); last = visible page, empty = closed.
-     */
+    /** Artist page navigation stack (tapped ARTIST rows); last = visible page, empty = closed. */
     var artistStack by rememberSaveable(stateSaver = ArtistStackSaver) {
         mutableStateOf<List<SongItem>>(emptyList())
     }
     val artistSeed = artistStack.lastOrNull()
-
+    /** Album/remote-playlist collection overlay seed (A2); null when closed. */
     var collectionSeed by rememberSaveable(stateSaver = SongItemSaver) {
         mutableStateOf<SongItem?>(null)
     }
-
+    /** Category overlay seed (A2 Moods & genres); null when closed. */
     var categorySeed by rememberSaveable(stateSaver = CategoryItemSaver) {
         mutableStateOf<CategoryItem?>(null)
     }
-
+    /** Local playlist detail overlay id (A2); null when closed. */
     var playlistId by rememberSaveable(stateSaver = PlaylistIdSaver) {
         mutableStateOf<Long?>(null)
     }
-    /**
-     * Library sub-page (favorites/downloads/history/playlists); MAIN = the overview.
-     */
+    /** Library sub-page (favorites/downloads/history/playlists); MAIN = the overview. */
     var libraryPage by rememberSaveable { mutableStateOf(LibraryPage.MAIN) }
-
+    /** Song pending in the Add-to-playlist dialog (A2); null when closed. */
     var pendingAddSong by remember { mutableStateOf<SongItem?>(null) }
     var searchOpen by rememberSaveable { mutableStateOf(false) }
     var searchExpanded by rememberSaveable { mutableStateOf(false) }
     var floaterMessage by remember { mutableStateOf<String?>(null) }
     var floaterIsError by remember { mutableStateOf(false) }
 
+    // In-app updater: the newest release (if any) waiting in the modal.
+    val updateManager = remember { UpdateManager(context) }
+    var availableUpdate by remember { mutableStateOf<UpdateInfo?>(null) }
+
     fun showFloater(message: String, isError: Boolean = false) {
         floaterIsError = isError
         floaterMessage = message
     }
 
+    /**
+     * Ask GitHub for the latest release. Automatic checks are throttled and
+     * respect "Not now" for a version; a manual check from Settings always runs
+     * and says so when there is nothing newer.
+     */
+    fun checkForUpdates(manual: Boolean) {
+        scope.launch {
+            if (!manual && !container.shouldCheckForUpdates()) return@launch
+            val info = withContext(Dispatchers.IO) {
+                runCatching { UpdateChecker.check() }.getOrNull()
+            }
+            container.markUpdateChecked()
+            val dismissed = container.dismissedUpdateVersion()
+            when {
+                info == null -> if (manual) showFloater("You're on the latest version")
+                manual || info.versionName != dismissed -> availableUpdate = info
+            }
+        }
+    }
+    LaunchedEffect(Unit) { checkForUpdates(manual = false) }
+
+    // Connectivity recovery and playback errors surface as a bottom floater.
+    // Going offline relies on the persistent offline bar under the header only
+    // (QA-10: no duplicate offline floater covering the mini-player).
     var previousOnline by remember { mutableStateOf(connectivity.isOnline) }
     LaunchedEffect(connectivity.isOnline) {
         val now = connectivity.isOnline
@@ -263,7 +308,7 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
         val error = connection.playbackError
         if (error != null) showFloater(error, isError = true)
     }
-
+    // Coming back online retries failed Home browse + submitted search loads (QA-31).
     LaunchedEffect(connectivity.isOnline) {
         if (connectivity.isOnline && homeViewModel.state.browseError != null) {
             homeViewModel.load()
@@ -288,9 +333,7 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
 
-    /**
-     * Pop one artist page: related-artist → previous artist; top artist → back to search/tab.
-     */
+    /** Pop one artist page: related-artist → previous artist; top artist → back to search/tab. */
     fun closeArtist() {
         focusManager.clearFocus()
         keyboardController?.hide()
@@ -301,6 +344,8 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
         if (!connection.hasQueue) showPlayer = false
     }
 
+    // A3 queue persistence: if the service starts empty (process died), restore the last
+    // queue paused at its saved position; while a queue exists, keep a snapshot on disk.
     LaunchedEffect(connection.controller) {
         val c = connection.controller ?: return@LaunchedEffect
         if (c.mediaItemCount == 0) {
@@ -340,8 +385,8 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
         showFloater(message)
     }
 
-    // Only failed downloads surface as a floater now - success is shown by the player's own check mark, so
-    // it stays quiet.
+    // A5: only failed downloads surface as a floater now - success is shown
+    // by the player's own check mark, so it stays quiet.
     LaunchedEffect(Unit) {
         container.downloader.events.collect { message ->
             if (message.startsWith("Download failed")) showFloater(message, isError = true)
@@ -357,10 +402,7 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
         }
     }
 
-    /**
-     * Open the artist page for a tapped ARTIST row (search tabs / related artists), pushing onto the back
-     * stack.
-     */
+    /** Open the artist page for a tapped ARTIST row (search tabs / related artists), pushing onto the back stack. */
     fun openArtist(item: SongItem) {
         if (item.classifiedKind == ItemKind.ARTIST && !item.browseId.isNullOrBlank()) {
             keyboardController?.hide()
@@ -372,9 +414,7 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
         }
     }
 
-    /**
-     * Route a tapped catalogue row: artist → artist page; album/playlist → collection page.
-     */
+    /** Route a tapped catalogue row: artist → artist page; album/playlist → collection page. */
     fun handleCatalogueTap(item: SongItem) {
         when (item.classifiedKind) {
             ItemKind.ARTIST -> openArtist(item)
@@ -386,9 +426,7 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
         }
     }
 
-    /**
-     * Play from a detail page (artist/album/category/playlist) and open the full player over it.
-     */
+    /** Play from a detail page (artist/album/category/playlist) and open the full player over it. */
     fun playAndOpen(items: List<SongItem>, index: Int) {
         val tapped = items.getOrNull(index)
         if (tapped?.isPlayable == true) {
@@ -400,9 +438,9 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
     val nonPlayableMessage = "Album and playlist pages are coming in the next phase."
 
     /**
-     * Plays a song tapped in search: remembers it, closes (and clears) search and opens the full player.
-     * Picking music is a navigation step - the stale search shouldn't sit in the back stack (artist taps
-     * keep it, since you may want to keep browsing after going back).
+     * Plays a song tapped in search: remembers it, closes (and clears) search and opens the
+     * full player. Picking music is a navigation step - the stale search shouldn't sit in the
+     * back stack (artist taps keep it, since you may want to keep browsing after going back).
      */
     fun playFromSearch(items: List<SongItem>, index: Int) {
         val tapped = items.getOrNull(index)
@@ -418,9 +456,7 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
         showPlayer = true
     }
 
-    /**
-     * Switch tab and dismiss every detail overlay stacked above it.
-     */
+    /** Switch tab and dismiss every detail overlay stacked above it. */
     fun selectTab(target: Tab) {
         tab = target
         showSettings = false
@@ -433,11 +469,12 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
         libraryPage = LibraryPage.MAIN
     }
 
+
     Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(
             topBar = {
-                // Detail pages (artist, album, category, playlist) and Settings bring their own top bars; the app
-                // header only shows on the tabs.
+                // Detail pages (artist, album, category, playlist) and Settings bring
+                // their own top bars; the app header only shows on the tabs.
                 if (!showSettings && artistSeed == null && collectionSeed == null &&
                     categorySeed == null && playlistId == null && libraryPage == LibraryPage.MAIN
                 ) {
@@ -478,8 +515,9 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
             bottomBar = {
                 if (!searchExpanded) {
                     Column {
-                        // The mini-player is hoisted to the root Box (below) so it stays visible on detail overlays too; the
-                        // tab bar remains here so Scaffold padding stays correct on tabs.
+                        // QA-08: the mini-player is hoisted to the root Box (below)
+                        // so it stays visible on detail overlays too; the tab bar
+                        // remains here so Scaffold padding stays correct on tabs.
                         NavigationBar {
                             NavigationBarItem(
                                 selected = tab == Tab.HOME && !showSettings,
@@ -498,9 +536,10 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
                 }
             },
         ) { padding ->
-            // ConsumeWindowInsets: the Scaffold padding already accounts for the system bars, so a detail
-            // overlay's own screenInsets() adds nothing here instead of doubling the status-bar gap. Screens shown
-            // outside the Scaffold (player, sheets) still get their insets normally.
+            // consumeWindowInsets: the Scaffold padding already accounts for the
+            // system bars, so a detail overlay's own screenInsets() adds nothing
+            // here instead of doubling the status-bar gap. Screens shown outside
+            // the Scaffold (player, sheets) still get their insets normally.
             Box(
                 modifier = Modifier
                     .padding(padding)
@@ -569,12 +608,16 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
                             .blockTouchesBehind()
                             .background(MaterialTheme.colorScheme.background)
                     ) {
-                        SettingsScreen(container = container, onBack = { showSettings = false })
+                        SettingsScreen(
+                            container = container,
+                            onBack = { showSettings = false },
+                            onCheckForUpdates = { checkForUpdates(manual = true) },
+                        )
                     }
                 }
 
-                // Inline search overlay: current tab stays underneath; panel drops from the header. Compact height
-                // wraps the content; expanded fills the content area.
+                // Inline search overlay: current tab stays underneath; panel drops from the header.
+                // Compact height wraps the content; expanded fills the content area.
                 AnimatedVisibility(
                     visible = searchOpen && !showSettings,
                     enter = fadeIn(tween(200)) + expandVertically(tween(300), expandFrom = Alignment.Top),
@@ -594,13 +637,19 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
                             searchState.previousSongs.isNotEmpty() -> searchState.previousSongs.size.coerceAtMost(5)
                             else -> 1
                         }
-                        // Extra height only when the "Show more" button is actually rendered (live results, non-blank query) -
-                        // otherwise the panel kept a 48dp empty coloured strip at the bottom.
+                        // Extra height only when the "Show more" button is actually
+                        // rendered (live results, non-blank query) - otherwise the
+                        // panel kept a 48dp empty coloured strip at the bottom.
                         val showMoreVisible = searchState.query.isNotBlank() &&
                             searchState.liveResults.isNotEmpty()
-                        // Rows are 48dp tall (44dp art + 2dp vertical padding each side).
-                        val compactHeight = (16 + compactRows * 48 + if (showMoreVisible) 48 else 0).dp
-                            .coerceAtMost(maxHeight * 0.8f)
+                        val recentHeaderVisible = searchState.query.isBlank() &&
+                            searchState.previousSongs.isNotEmpty()
+                        val compactHeight = (
+                            16.dp +
+                                SearchPanelRowHeight * compactRows +
+                                (if (recentHeaderVisible) SearchRecentHeaderHeight else 0.dp) +
+                                (if (showMoreVisible) 48.dp else 0.dp)
+                            ).coerceAtMost(maxHeight * 0.8f)
                         val animatedHeight by animateDpAsState(
                             targetValue = if (searchExpanded) maxHeight else compactHeight,
                             animationSpec = tween(durationMillis = 300),
@@ -638,7 +687,9 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
                         }
                     }
                 }
-
+                // Artist page: rendered INSIDE the Scaffold content so the bottom nav
+                // (Home · Library) stays visible and tappable, like Deezer.
+                // The app header is hidden while it is open (see topBar).
                 AnimatedVisibility(
                     visible = artistSeed != null,
                     enter = fadeIn(tween(220)) + slideInHorizontally(tween(300)) { it / 3 },
@@ -673,8 +724,8 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
                     }
                 }
 
-                // Library sub-pages (favorites, downloads, history, playlists): their own page with a back arrow,
-                // bottom nav still visible.
+                // Library sub-pages (favorites, downloads, history, playlists): their
+                // own page with a back arrow, bottom nav still visible.
                 AnimatedVisibility(
                     visible = libraryPage != LibraryPage.MAIN,
                     enter = fadeIn(tween(220)) + slideInHorizontally(tween(300)) { it / 3 },
@@ -700,9 +751,12 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
                     )
                 }
 
-                // Every detail page lives inside the Scaffold content so the bottom nav stays visible (like the artist
-                // page); only the full player replaces it. Z-order here: artist < category < album < playlist.
+                // Every detail page lives inside the Scaffold content so the bottom
+                // nav stays visible (like the artist page); only the full player
+                // replaces it. Z-order here: artist < category < album < playlist.
 
+                // Category overlay (A2): above artist, below album. Artist taps close it first
+                // (artist page sits underneath in z-order), collection taps open the album above.
                 AnimatedVisibility(
                     visible = categorySeed != null,
                     modifier = Modifier.blockTouchesBehind(),
@@ -729,6 +783,7 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
                     }
                 }
 
+                // Album/remote-playlist collection overlay (A2): above category/artist.
                 AnimatedVisibility(
                     visible = collectionSeed != null,
                     modifier = Modifier.blockTouchesBehind(),
@@ -761,6 +816,7 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
                     }
                 }
 
+                // Local playlist detail overlay (A2): above album/category, below player.
                 AnimatedVisibility(
                     visible = playlistId != null,
                     modifier = Modifier.blockTouchesBehind(),
@@ -790,6 +846,7 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
             }
         }
 
+        // Add-to-playlist dialog (A2): over every overlay, under the floater.
         pendingAddSong?.let { song ->
             AddToPlaylistDialog(
                 container = container,
@@ -799,9 +856,24 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
             )
         }
 
-        // Persistent mini-player hoisted above the Scaffold so playback control never disappears while
-        // browsing. The bottom nav is visible on every page (only the full player replaces it), so the
-        // mini-player always sits right above it (80dp).
+        // In-app update prompt (GitHub Releases). "Not now" remembers the version
+        // so the same release does not nag on every launch.
+        availableUpdate?.let { info ->
+            UpdateDialog(
+                info = info,
+                updateManager = updateManager,
+                onDismiss = {
+                    availableUpdate = null
+                    scope.launch { container.setDismissedUpdateVersion(info.versionName) }
+                },
+            )
+        }
+
+        // QA-08: persistent mini-player hoisted above the Scaffold so playback
+        // control never disappears while browsing. The bottom nav is visible on
+        // every page (only the full player replaces it), so the mini-player
+        // always sits right above it (80dp). Hidden under the full player and
+        // expanded search (which hides the nav).
         AnimatedVisibility(
             visible = connection.hasQueue && !showPlayer && !searchExpanded,
             modifier = Modifier.align(Alignment.BottomCenter)
@@ -829,8 +901,8 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
             )
         }
 
-        // Full player overlay: slides up over everything (including the artist page), slides back down on
-        // close/back to whatever was underneath.
+        // Full player overlay: slides up over everything (including the artist page), slides
+        // back down on close/back to whatever was underneath.
         AnimatedVisibility(
             visible = showPlayer && connection.hasQueue,
             enter = fadeIn(tween(260)) + slideInVertically(tween(360)) { it / 2 },
@@ -874,23 +946,18 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
                     showPlayer = false
                     openArtist(it)
                 },
-                onShowMessage = { showMessage(it) },
             )
         }
 
-        // Bottom floater: transient messages (connectivity changes, playback errors, confirmations).
+        // Top floater: transient messages (connectivity changes, playback errors,
+        // confirmations) slide in from the top, over the header - and over the
+        // Now Playing screen when it is open (user request 2026-12-17).
         AnimatedVisibility(
             visible = floaterMessage != null,
-            modifier = Modifier.align(Alignment.BottomCenter),
-            enter = fadeIn(tween(220)) + slideInVertically(tween(300)) { it },
-            exit = fadeOut(tween(180)) + slideOutVertically(tween(250)) { it },
+            modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding(),
+            enter = fadeIn(tween(220)) + slideInVertically(tween(300)) { -it },
+            exit = fadeOut(tween(180)) + slideOutVertically(tween(250)) { -it },
         ) {
-
-            val bottomPadding = when {
-                showPlayer -> 170.dp
-                connection.hasQueue -> 184.dp
-                else -> 96.dp
-            }
             Surface(
                 shape = RoundedCornerShape(50),
                 color = if (floaterIsError) MaterialTheme.colorScheme.errorContainer
@@ -898,7 +965,7 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
                 contentColor = if (floaterIsError) MaterialTheme.colorScheme.onErrorContainer
                 else MaterialTheme.colorScheme.onPrimaryContainer,
                 shadowElevation = 6.dp,
-                modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = bottomPadding),
+                modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp),
             ) {
                 Text(
                     text = floaterMessage.orEmpty(),
@@ -909,6 +976,7 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
             }
         }
 
+        // Identify music (Shazam-style): mic in the search field, results become the query.
         if (showIdentify) {
             ListeningOverlay(
                 onClose = { showIdentify = false },
@@ -922,9 +990,9 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
             )
         }
 
-        // Brand splash: the capsule keeps opening until the media controller connects, then the same seam
-        // slices the splash away (DozeSplash owns the exit). Min 900ms so it never flashes, max 6s so a broken
-        // service can't block the UI.
+        // Brand splash: the capsule keeps opening until the media controller connects,
+        // then the same seam slices the splash away (DozeSplash owns the exit).
+        // Min 900ms so it never flashes, max 6s so a broken service can't block the UI.
         var splashMinElapsed by remember { mutableStateOf(false) }
         var splashTimedOut by remember { mutableStateOf(false) }
         // Count from the first drawn frame (cold starts compose ~1s before drawing).
@@ -936,9 +1004,9 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
 }
 
 /**
- * Persistent app header: big tab title ("Home"/"Library") left, then Settings and Search on the right.
- * Open: search expands horizontally into a borderless pill input in the same row, with Cancel; the
- * title animates out.
+ * Persistent app header: big tab title ("Home"/"Library") left, then
+ * Settings and Search on the right. Open: search expands horizontally into a
+ * borderless pill input in the same row, with Cancel; the title animates out.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -957,7 +1025,7 @@ private fun AppHeader(
     }
     AnimatedContent(
         targetState = searchOpen,
-        // StatusBarsPadding only: this header is at the TOP of the screen.
+        // statusBarsPadding only: this header is at the TOP of the screen.
         modifier = Modifier.statusBarsPadding(),
         transitionSpec = {
             (fadeIn(tween(220)) + expandHorizontally(tween(320, easing = FastOutSlowInEasing)) { it })
@@ -987,7 +1055,8 @@ private fun AppHeader(
             }
         } else {
             Row(
-
+                // 2dp vertical padding: the search field and the panel below it are
+                // both dark grey - a bigger gap read as two separate blocks (user report).
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -1002,7 +1071,8 @@ private fun AppHeader(
                                 Icon(Icons.Filled.Clear, contentDescription = "Clear text")
                             }
                         } else {
-
+                            // Identify music (Shazam-style): only while the field is empty,
+                            // it is replaced by the clear ✕ as soon as the user types.
                             IconButton(onClick = onStartIdentify) {
                                 Icon(MicIcon, contentDescription = "Identify song")
                             }
@@ -1011,8 +1081,8 @@ private fun AppHeader(
                     singleLine = true,
                     shape = RoundedCornerShape(50),
                     colors = TextFieldDefaults.colors(
-                        // Same container as the search panel below (surfaceContainerHigh): the default lighter field colour
-                        // read as a separate block.
+                        // Same container as the search panel below (surfaceContainerHigh):
+                        // the default lighter field colour read as a separate block.
                         focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                         unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                         focusedIndicatorColor = Color.Transparent,

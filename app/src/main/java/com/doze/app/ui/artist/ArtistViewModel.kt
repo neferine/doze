@@ -15,23 +15,26 @@ import kotlinx.coroutines.launch
 data class ArtistUiState(
     val loading: Boolean = true,
     val error: String? = null,
-    /**
-     * Immersive page header (wide banner + monthly audience) when the browse response carried one.
-     */
+    /** Immersive page header (wide banner + monthly audience) when the browse response carried one. */
     val header: SongItem? = null,
     val topSongs: List<SongItem> = emptyList(),
     val albums: List<SongItem> = emptyList(),
     val singles: List<SongItem> = emptyList(),
-
+    /** Playlists featuring the artist (Deezer shows these on the artist page). */
     val playlists: List<SongItem> = emptyList(),
     val related: List<SongItem> = emptyList(),
-
+    /** Local follow state (A2 follows table). */
     val followed: Boolean = false,
     val likedIds: Set<String> = emptySet(),
 ) {
     val isEmpty: Boolean get() = topSongs.isEmpty() && albums.isEmpty() && singles.isEmpty() && related.isEmpty()
 }
 
+/**
+ * Artist page state (A1.1 tweak): loads the artist browse page by browseId and groups its
+ * shelves by classified kind — Top songs are playable Songs only; Albums/Singles/Related come
+ * from their catalogue kinds. Video/live shelves are parsed but deliberately not surfaced here.
+ */
 class ArtistViewModel(
     private val container: AppContainer,
     private val seed: SongItem,
@@ -53,6 +56,7 @@ class ArtistViewModel(
         load()
     }
 
+    /** Toggle local follow (A2), optimistic: flips immediately, repository persists. */
     fun toggleFollow() {
         val nowFollowed = !state.followed
         state = state.copy(followed = nowFollowed)
@@ -92,7 +96,7 @@ class ArtistViewModel(
                     playlists = items.filter { it.classifiedKind == ItemKind.PLAYLIST },
                     related = items.filter { it.classifiedKind == ItemKind.ARTIST },
                 )
-                // Fill blank top-song bylines from the player author (max 5).
+                // QA-14: fill blank top-song bylines from the player author (max 5).
                 val blanks = topSongs.filter { it.artist.isBlank() }.take(5)
                 if (blanks.isNotEmpty()) {
                     viewModelScope.launch {

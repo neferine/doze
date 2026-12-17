@@ -9,9 +9,9 @@ import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.unit.dp
 
 /**
- * Clean, consistent media transport icons (24dp filled vectors, drawn for Doze because Pause and
- * SkipNext/SkipPrevious are not in material-icons-core). Play uses the standard material PlayArrow
- * icon at call sites.
+ * Clean, consistent media transport icons (24dp filled vectors, drawn for Doze because
+ * Pause and SkipNext/SkipPrevious are not in material-icons-core).
+ * Play uses the standard material PlayArrow icon at call sites.
  */
 private fun filledMediaIcon(name: String, draw: PathBuilder.() -> Unit): ImageVector =
     ImageVector.Builder(
@@ -24,9 +24,7 @@ private fun filledMediaIcon(name: String, draw: PathBuilder.() -> Unit): ImageVe
         path(fill = SolidColor(Color.Black)) { draw() }
     }.build()
 
-/**
- * Two vertical bars.
- */
+/** Two vertical bars. */
 val PauseIcon: ImageVector = filledMediaIcon("Pause") {
     moveTo(6f, 4f)
     horizontalLineTo(10f)
@@ -40,9 +38,7 @@ val PauseIcon: ImageVector = filledMediaIcon("Pause") {
     close()
 }
 
-/**
- * Right-pointing triangle plus a vertical bar.
- */
+/** Right-pointing triangle plus a vertical bar. */
 val SkipNextIcon: ImageVector = filledMediaIcon("SkipNext") {
     moveTo(6f, 18f)
     lineTo(14f, 12f)
@@ -55,9 +51,7 @@ val SkipNextIcon: ImageVector = filledMediaIcon("SkipNext") {
     close()
 }
 
-/**
- * Filled icon from a standard 24dp material-style path (shuffle/repeat).
- */
+/** Filled icon from a standard 24dp material-style path (shuffle/repeat). */
 private fun filledPathIcon(name: String, pathData: String): ImageVector =
     ImageVector.Builder(
         name = name,
@@ -72,6 +66,7 @@ private fun filledPathIcon(name: String, pathData: String): ImageVector =
         )
     }.build()
 
+/** Down arrow into a tray (download action). */
 val DownloadIcon: ImageVector = filledMediaIcon("Download") {
     moveTo(11f, 3f)
     horizontalLineTo(13f)
@@ -92,9 +87,7 @@ val DownloadIcon: ImageVector = filledMediaIcon("Download") {
     close()
 }
 
-/**
- * Microphone (identify music): capsule + stand, stand stroked.
- */
+/** Microphone (identify music): capsule + stand, stand stroked. */
 val MicIcon: ImageVector = ImageVector.Builder(
     name = "Mic",
     defaultWidth = 24.dp,
@@ -125,27 +118,23 @@ val MicIcon: ImageVector = ImageVector.Builder(
     }
 }.build()
 
-/**
- * Clean filled shuffle: two crossing arrows.
- */
+/** Clean filled shuffle: two crossing arrows. */
 val ShuffleIcon: ImageVector = filledPathIcon(
     "Shuffle",
     "M10.59 9.17L5.41 4 4 5.41l5.17 5.17 1.42-1.41z" +
-        "M14.5 4l2.04 2.04L4 18.59 5.41 20 17.96 7.46 20 9.5V4h-5.5zm" +
-        ".33 9.41l-1.41 1.41 3.13 3.13L14.5 20H20v-5.5l-2.04 2.04-3.13-3.13z",
+            "M14.5 4l2.04 2.04L4 18.59 5.41 20 17.96 7.46 20 9.5V4h-5.5zm" +
+            ".33 9.41l-1.41 1.41 3.13 3.13L14.5 20H20v-5.5l-2.04 2.04-3.13-3.13z",
 )
 
-/**
- * Clean filled repeat: loop arrows.
- */
+/** Clean filled repeat: loop arrows. */
 val RepeatIcon: ImageVector = filledPathIcon(
     "Repeat",
     "M7 7h10v3l4-4-4-4v3H5v6h2V7zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4z",
 )
 
 /**
- * Queue icon: a play triangle followed by three upcoming-track lines (last one shorter). Drawn as
- * filled geometric shapes to match the other media icons.
+ * Queue icon: a play triangle followed by three upcoming-track lines (last one shorter).
+ * Drawn as filled geometric shapes to match the other media icons.
  */
 val QueueIcon: ImageVector = filledMediaIcon("Queue") {
     // Play triangle at left, vertically centered.
@@ -172,8 +161,8 @@ val QueueIcon: ImageVector = filledMediaIcon("Queue") {
 }
 
 /**
- * Lyrics icon: a speech bubble (stroked) with two lines of words inside. Matches the white "Lyrics"
- * pill it sits in on the artwork corner.
+ * Lyrics icon: a speech bubble (stroked) with two lines of words inside.
+ * Matches the white "Lyrics" pill it sits in on the artwork corner.
  */
 val LyricsIcon: ImageVector = ImageVector.Builder(
     name = "Lyrics",
@@ -225,12 +214,15 @@ private fun PathBuilder.roundedRect(x: Float, y: Float, w: Float, h: Float, r: F
 }
 
 /**
- * Library icon: records in a shelf with a disc peeking out at the top right. Ties to the Doze
- * vinyl-disc player identity and reads as a music collection at a glance.
+ * Library icon: records in a shelf with a disc peeking out at the top right.
+ * Ties to the Doze vinyl-disc player identity and reads as a music collection at a glance.
  */
 val LibraryIcon: ImageVector = filledMediaIcon("Library") {
     // Disc peeking out at the top right (circle via four cubic curves).
-    val cx = 17f; val cy = 6f; val rad = 3.5f; val k = rad * 0.5523f
+    val cx = 17f;
+    val cy = 6f;
+    val rad = 3.5f;
+    val k = rad * 0.5523f
     moveTo(cx + rad, cy)
     curveTo(cx + rad, cy + k, cx + k, cy + rad, cx, cy + rad)
     curveTo(cx - k, cy + rad, cx - rad, cy + k, cx - rad, cy)
@@ -243,20 +235,19 @@ val LibraryIcon: ImageVector = filledMediaIcon("Library") {
     roundedRect(15.5f, 11f, 4f, 9f, 1.2f)
 }
 
-/**
- * Left-pointing triangle plus a vertical bar.
- */
-
+/** Left-pointing triangle plus a vertical bar. */
+/** Music note (empty-collage placeholder, A2) — standard material path, drawn locally. */
 val MusicNoteIcon: ImageVector = filledPathIcon(
     "MusicNote",
     "M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z"
 )
 
+/** Drag handle dots (playlist reorder rows, A2) — standard material path, drawn locally. */
 val DragHandleIcon: ImageVector = filledPathIcon(
     "DragHandle",
     "M6 9c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm6 0c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm6 0c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2z" +
-        "M6 15c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm6 0c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm6 0c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2z" +
-        "M6 21c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm6 0c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm6 0c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2z"
+            "M6 15c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm6 0c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm6 0c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2z" +
+            "M6 21c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm6 0c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm6 0c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2z"
 )
 
 val SkipPreviousIcon: ImageVector = filledMediaIcon("SkipPrevious") {

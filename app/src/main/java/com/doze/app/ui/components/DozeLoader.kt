@@ -29,14 +29,13 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CompletableDeferred
 
-/**
- * The mark is a tilted capsule - the tilt is part of the identity.
- */
+/** The mark is a tilted capsule - the tilt is part of the identity. */
 private const val CAPSULE_TILT = -25f
 
 /**
- * The Doze mark: a tilted two-tone capsule ("a dose"), split at its seam into a bright half and a deep
- * half. Used by the onboarding boundary and the splash (and mirrored by the launcher icon).
+ * The Doze mark: a tilted two-tone capsule ("a dose"), split at its seam into a
+ * bright half and a deep half. Used by the onboarding boundary and the splash
+ * (and mirrored by the launcher icon).
  */
 @Composable
 fun DozeMark(modifier: Modifier = Modifier, size: Dp = 56.dp) {
@@ -56,10 +55,10 @@ fun DozeMark(modifier: Modifier = Modifier, size: Dp = 56.dp) {
 }
 
 /**
- * Brand splash: the capsule spins once, then splits open (one quick sequence, no waiting loop) and
- * holds split with a soft light between the halves until [visible] turns false - then the two cut
- * halves tear apart along the pill axis, carrying the slanted splash halves with them, Netflix-style,
- * revealing the app underneath.
+ * Brand splash: the capsule spins once, then splits open (one quick sequence, no
+ * waiting loop) and holds split with a soft light between the halves until [visible]
+ * turns false - then the two cut halves tear apart along the pill axis, carrying the
+ * slanted splash halves with them, Netflix-style, revealing the app underneath.
  */
 @Composable
 fun DozeSplash(visible: Boolean, modifier: Modifier = Modifier) {
@@ -75,8 +74,8 @@ fun DozeSplash(visible: Boolean, modifier: Modifier = Modifier) {
     // The tear never cuts the intro off - it waits for spin + split to finish.
     val intro = remember { CompletableDeferred<Unit>() }
     LaunchedEffect(Unit) {
-        // A cold start draws its first frame ~1s after composition: start the intro from that frame, otherwise
-        // the spin is already half over when first seen.
+        // A cold start draws its first frame ~1s after composition: start the intro
+        // from that frame, otherwise the spin is already half over when first seen.
         withFrameNanos { }
         // One smooth full turn: gentle acceleration, long deceleration, then the split.
         spin.animateTo(
@@ -105,13 +104,13 @@ fun DozeSplash(visible: Boolean, modifier: Modifier = Modifier) {
         val seam = 1.8.dp.toPx()
         // Just enough to clear the screen: a shorter travel reads as a slower glide.
         val slice = this.size.maxDimension * 0.75f * exit.value
-        // Once the tear starts the pill counts as fully open (the spin has finished long before the splash can
-        // leave, so the two seams always align).
+        // Once the tear starts the pill counts as fully open (the spin has finished
+        // long before the splash can leave, so the two seams always align).
         val openAmount = maxOf(open.value, exit.value)
         val pillTravel = 12.dp.toPx() * openAmount + slice
         rotate(CAPSULE_TILT, Offset(cx, cy)) {
-            // The splash background is cut at the same seam; the halves slide apart along the pill axis so the
-            // pill tearing open IS the screen transition.
+            // The splash background is cut at the same seam; the halves slide apart
+            // along the pill axis so the pill tearing open IS the screen transition.
             val big = this.size.maxDimension * 2f
             translate(top = -slice) {
                 drawRect(
@@ -128,8 +127,8 @@ fun DozeSplash(visible: Boolean, modifier: Modifier = Modifier) {
                 )
             }
         }
-        // The pill spins on its own before splitting; after the full turn it is aligned with the splash seam
-        // again.
+        // The pill spins on its own before splitting; after the full turn it is
+        // aligned with the splash seam again.
         rotate(CAPSULE_TILT + spin.value * 360f, Offset(cx, cy)) {
             // Light escaping from the opened capsule (only while it is just the loader).
             if (exit.value < 0.05f && open.value > 0.01f) {
@@ -151,9 +150,9 @@ fun DozeSplash(visible: Boolean, modifier: Modifier = Modifier) {
 }
 
 /**
- * One half of the capsule: the full rounded rect clipped at the seam, optionally shifted away from the
- * seam along the pill's long axis ([offsetY]). The clip moves with the half, so it always stays a
- * flat-cut half-pill - never a full capsule.
+ * One half of the capsule: the full rounded rect clipped at the seam, optionally
+ * shifted away from the seam along the pill's long axis ([offsetY]). The clip moves
+ * with the half, so it always stays a flat-cut half-pill - never a full capsule.
  */
 private fun DrawScope.drawCapsuleHalf(
     color: Color,

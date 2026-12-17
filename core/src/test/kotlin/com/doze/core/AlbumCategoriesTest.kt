@@ -7,6 +7,10 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
+/**
+ * A2 album/categories fixtures (live captures 2026-12-15, sanitized): `album-browse.json`
+ * (Rick Astley "Are We There Yet?") and `moods-genres.json` (FEmusic_moods_and_genres).
+ */
 class AlbumCategoriesTest {
     private val json = Json { ignoreUnknownKeys = true }
 

@@ -31,6 +31,14 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/**
+ * Owns ExoPlayer + the media session (M2 playback core).
+ * Background playback and lock-screen/notification controls come from MediaLibraryService:
+ * while playing, Android shows the media notification automatically.
+ * Extractors: ProgressiveMediaSource's defaults already include Matroska (webm/opus)
+ * and FragmentedMp4 (m4a) — see docs/features/player.md.
+ * Note Media3 1.5.1 API: the session type is nested — MediaLibraryService.MediaLibrarySession.
+ */
 class MusicService : MediaLibraryService() {
 
     private var session: MediaLibraryService.MediaLibrarySession? = null
@@ -38,16 +46,13 @@ class MusicService : MediaLibraryService() {
     private lateinit var container: AppContainer
     private val statsScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    /**
-     * Custom session command behind the notification heart button.
-     */
+    /** Custom session command behind the notification heart button. */
     private val likeCommand = SessionCommand(ACTION_LIKE, Bundle.EMPTY)
 
-    /**
-     * Liked song ids mirrored from Room, so the heart state needs no DB read on the main thread.
-     */
+    /** Liked song ids mirrored from Room, so the heart state needs no DB read on the main thread. */
     private var likedIds: Set<String> = emptySet()
 
+    // Stats tracking: accumulate actual playing time per song; log an event at >=30s (M3 Library).
     private var statsSongId: String? = null
     private var statsTitle: String = ""
     private var statsSubtitle: String = ""
@@ -61,19 +66,20 @@ class MusicService : MediaLibraryService() {
         val resolver = StreamResolver(
             qualityProvider = { container.audioQuality() },
         )
-        // Persistent chunk cache in front of the network resolver: downloaded regions (the seek bar's white
-        // buffered segment) survive seeks, track changes and restarts instead of being re-fetched (and
-        // re-failing at segment boundaries) every time.
+        // Persistent chunk cache in front of the network resolver: downloaded
+        // regions (the seek bar's white buffered segment) survive seeks, track
+        // changes and restarts instead of being re-fetched (and re-failing at
+        // segment boundaries) every time.
         val cacheDataSourceFactory = CacheDataSource.Factory()
             .setCache(PlayerCacheHolder.get(this))
-            // Downloaded songs are served from disk (offline) ahead of any streaming.
+            // A5: downloaded songs are served from disk (offline) ahead of any streaming.
             .setUpstreamDataSourceFactory(
                 ResolvingDataSourceFactory(resolver) { songId -> Downloader.localFile(this, songId) }
             )
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
-        // Bigger AudioTrack buffer (750ms of audio): the default (~250ms) pops when the renderer thread is
-        // delayed (GC, disk cache writes, network windows), heard as rhythmic crackle. Latency cost is
-        // irrelevant for music.
+        // Bigger AudioTrack buffer (750ms of audio): the default (~250ms) pops when the
+        // renderer thread is delayed (GC, disk cache writes, network windows), heard as
+        // rhythmic crackle. Latency cost is irrelevant for music.
         val bufferSizeProvider = DefaultAudioSink.AudioTrackBufferSizeProvider {
                 minBufferSize, pcmFrameSize, sampleRate, _, _, bufferSizeIncrement, _ ->
             val target = maxOf(minBufferSize.toLong(), pcmFrameSize.toLong() * sampleRate * 3L / 4L)
@@ -114,9 +120,7 @@ class MusicService : MediaLibraryService() {
         exoPlayer.addListener(statsListener())
         player = exoPlayer
         val callback = object : MediaLibraryService.MediaLibrarySession.Callback {
-            /**
-             * Keep the defaults (transport + library browsing) and expose the like command.
-             */
+            /** Keep the defaults (transport + library browsing) and expose the like command. */
             override fun onConnect(
                 session: MediaSession,
                 controller: MediaSession.ControllerInfo,
@@ -130,9 +134,7 @@ class MusicService : MediaLibraryService() {
                     )
                     .build()
 
-            /**
-             * Notification heart tap: toggle the like for the track being played.
-             */
+            /** Notification heart tap: toggle the like for the track being played. */
             override fun onCustomCommand(
                 session: MediaSession,
                 controller: MediaSession.ControllerInfo,
@@ -147,8 +149,8 @@ class MusicService : MediaLibraryService() {
             }
         }
         session = MediaLibraryService.MediaLibrarySession.Builder(this, exoPlayer, callback)
-            // Notification/lock-screen artwork: sharpened urls from PlayerConnection, with a known-good fallback
-            // when the requested variant does not exist.
+            // Notification/lock-screen artwork: sharpened urls from PlayerConnection, with a
+            // known-good fallback when the requested variant does not exist.
             .setBitmapLoader(CacheBitmapLoader(ArtworkBitmapLoader(DataSourceBitmapLoader(this))))
             .build()
         // Heart state follows the likes table (changed here or anywhere in the UI).
@@ -197,15 +199,14 @@ class MusicService : MediaLibraryService() {
         statsSegmentStartMs = null
     }
 
-    /**
-     * If the finished song played at least 30s, store a play event for Library stats.
-     */
+    /** If the finished song played at least 30s, store a play event for Library stats. */
     private fun finishCurrentSong() {
         accumulateSegment()
         val songId = statsSongId
         val total = statsAccumulatedMs
-        // Snapshot the metadata NOW: the coroutine below runs later, after the next track's transition may
-        // already have overwritten these fields (titles were being written one song ahead).
+        // Snapshot the metadata NOW: the coroutine below runs later, after the next
+        // track's transition may already have overwritten these fields (titles were
+        // being written one song ahead).
         val title = statsTitle
         val subtitle = statsSubtitle
         val thumbnail = statsThumbnail
@@ -224,7 +225,7 @@ class MusicService : MediaLibraryService() {
                 .getOrNull()?.takeIf { it > 0 && it != androidx.media3.common.C.TIME_UNSET }
             statsScope.launch {
                 runCatching { dao.insert(event) }
-                // Catalogue the played song so likes/playlists can reference it (FK target).
+                // A2: catalogue the played song so likes/playlists can reference it (FK target).
                 runCatching {
                     db.songDao().upsert(
                         com.doze.app.data.SongEntity(
@@ -244,9 +245,7 @@ class MusicService : MediaLibraryService() {
         statsAccumulatedMs = 0
     }
 
-    /**
-     * Refresh the notification heart: filled when the current track is liked.
-     */
+    /** Refresh the notification heart: filled when the current track is liked. */
     private fun updateLikeButton() {
         val s = session ?: return
         val songId = s.player.currentMediaItem?.mediaId ?: return
@@ -263,9 +262,7 @@ class MusicService : MediaLibraryService() {
         )
     }
 
-    /**
-     * Toggle the like for the current track (notification action); catalogues it first.
-     */
+    /** Toggle the like for the current track (notification action); catalogues it first. */
     private fun toggleLikeCurrentSong() {
         val item = session?.player?.currentMediaItem ?: return
         val metadata = item.mediaMetadata
@@ -300,9 +297,7 @@ class MusicService : MediaLibraryService() {
     companion object {
         private const val TAG = "MusicService"
 
-        /**
-         * Action of the custom session command used by the notification heart button.
-         */
+        /** Action of the custom session command used by the notification heart button. */
         const val ACTION_LIKE = "com.doze.app.action.LIKE"
     }
 }

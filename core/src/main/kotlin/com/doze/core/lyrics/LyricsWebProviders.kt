@@ -5,16 +5,16 @@ import kotlinx.serialization.json.JsonObject
 import java.util.Locale
 
 /**
- * The two web-scraped providers. Both are last resorts: they carry a huge catalogue but no timing
- * (Genius is plain text, Megalobiz community LRC), so the repository only falls through to them when
- * nothing timed answered.
+ * The two web-scraped providers. Both are last resorts: they carry a huge
+ * catalogue but no timing (Genius is plain text, Megalobiz community LRC),
+ * so the repository only falls through to them when nothing timed answered.
  */
 
 // ----------------------------------------------------- Megalobiz ---
 
 /**
- * Megalobiz - community-made LRC. Search the site, follow the first LRC download link, then lift the
- * lyric block out of the page.
+ * Megalobiz - community-made LRC. Search the site, follow the first LRC
+ * download link, then lift the lyric block out of the page.
  */
 internal suspend fun megalobizLyrics(query: LyricsQuery): List<LyricLine>? {
     val search = LyricsHttp.get(
@@ -40,9 +40,13 @@ internal suspend fun megalobizLyrics(query: LyricsQuery): List<LyricLine>? {
 // -------------------------------------------------------- Genius ---
 
 /**
- * Genius - plain-text web scraper, the very last resort. The open multi-search endpoint needs no key;
- * the song page is then parsed for its `data-lyrics-container` blocks, keeping section headers like
- * "[Chorus]".
+ * Genius - plain-text web scraper, the very last resort. The open multi-search
+ * endpoint needs no key; the song page is then parsed for its
+ * `data-lyrics-container` blocks, keeping section headers like "[Chorus]".
+ *
+ * Sent as "Doze" rather than as a browser: Genius sits behind Cloudflare, and a
+ * browser-claiming agent without the matching TLS fingerprint is what gets
+ * challenged.
  */
 internal suspend fun geniusLyrics(query: LyricsQuery): List<LyricLine>? {
     val searchBody = LyricsHttp.get(
@@ -63,8 +67,9 @@ internal suspend fun geniusLyrics(query: LyricsQuery): List<LyricLine>? {
     val url = best.string("url") ?: return null
 
     val html = LyricsHttp.get(url, accept = "text/html") ?: return null
-    // Prefer the first container: the others are translations and credits, whose navigation text would
-    // otherwise be sung as lyrics. Fall back to joining them all only when the first one yields nothing.
+    // Prefer the first container: the others are translations and credits,
+    // whose navigation text would otherwise be sung as lyrics. Fall back to
+    // joining them all only when the first one yields nothing.
     val blocks = Regex(
         """<div[^>]*data-lyrics-container=["']true["'][^>]*>(.*?)</div>""",
         RegexOption.DOT_MATCHES_ALL,
@@ -78,9 +83,7 @@ internal suspend fun geniusLyrics(query: LyricsQuery): List<LyricLine>? {
     return geniusLines(blocks.joinToString("\n"))
 }
 
-/**
- * HTML of one Genius lyrics block -> plain lyric lines, or null when empty.
- */
+/** HTML of one Genius lyrics block -> plain lyric lines, or null when empty. */
 private fun geniusLines(html: String): List<LyricLine>? {
     if (html.isBlank()) return null
     val text = decodeEntities(
@@ -101,17 +104,16 @@ private fun geniusLines(html: String): List<LyricLine>? {
     return parsePlainLyrics(cleaned).takeIf { it.isNotEmpty() }
 }
 
-/**
- * Standalone labels that only ever come from the page chrome, never a lyric.
- */
+/** Standalone labels that only ever come from the page chrome, never a lyric. */
 private val GENIUS_JUNK = setOf(
     "English", "Deutsch", "Español", "Français", "Português", "Türkçe", "Italiano",
     "Polish", "Russian", "Greek", "Hebrew", "Japanese", "Korean", "Chinese",
 )
 
 /**
- * How well a Genius search result fits the playing track; <= 0 means no. Exact title beats a
- * containment match, and a matching artist adds on top.
+ * How well a Genius search result fits the playing track; <= 0 means no.
+ * Exact title beats a containment match, and a matching artist adds on top.
+ * Translations, instrumentals and tracklist pages are pushed down.
  */
 private fun JsonObject.geniusScore(query: LyricsQuery): Int {
     val title = string("title")?.lowercase(Locale.ROOT) ?: return -1

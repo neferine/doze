@@ -10,7 +10,13 @@ import io.ktor.http.isSuccess
 import java.net.URLEncoder
 
 /**
- * Shared plumbing for the lyric providers: one short-deadline HTTP client and a URL builder.
+ * Shared plumbing for the lyric providers: one short-deadline HTTP client and
+ * a URL builder.
+ *
+ * The deadline is deliberately far shorter than the stream client's: a lyric
+ * that arrives after the second chorus is of no use, and the next provider is
+ * the better answer. Every failure is a null - the repository treats a miss
+ * and a timeout identically and moves on.
  */
 internal object LyricsHttp {
 
@@ -34,9 +40,7 @@ internal object LyricsHttp {
     }.getOrNull()
 }
 
-/**
- * [base] with query [params] appended; null values are left out.
- */
+/** [base] with query [params] appended; null values are left out. */
 internal fun lyricsUrl(base: String, vararg params: Pair<String, String?>): String {
     val query = params.mapNotNull { (name, value) ->
         value?.takeIf { it.isNotBlank() }

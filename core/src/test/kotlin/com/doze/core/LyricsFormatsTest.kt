@@ -12,9 +12,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/**
- * Pure parser tests for the lyrics formats (no network).
- */
+/** Pure parser tests for the lyrics formats (no network). */
 class LyricsFormatsTest {
 
     // ---- LRC ----

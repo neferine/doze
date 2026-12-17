@@ -18,12 +18,11 @@ data class PlaylistDetailUiState(
     val songs: List<SongEntity> = emptyList(),
     val loaded: Boolean = false,
 ) {
-    /**
-     * Playable rows in playlist order.
-     */
+    /** Playable rows in playlist order. */
     val items: List<SongItem> get() = songs.map { it.toSongItem() }
 }
 
+/** Local playlist detail state. entity + ordered songs from Room flows, edits via repository. */
 class PlaylistDetailViewModel(
     private val container: AppContainer,
     private val playlistId: Long,
@@ -55,16 +54,22 @@ class PlaylistDetailViewModel(
     }
 
     fun move(fromPosition: Int, toPosition: Int) {
-        viewModelScope.launch { runCatching { container.libraryRepository.moveInPlaylist(playlistId, fromPosition, toPosition) } }
+        viewModelScope.launch {
+            runCatching {
+                container.libraryRepository.moveInPlaylist(
+                    playlistId,
+                    fromPosition,
+                    toPosition
+                )
+            }
+        }
     }
 
     fun remove(songId: String) {
         viewModelScope.launch { runCatching { container.libraryRepository.removeFromPlaylist(playlistId, songId) } }
     }
 
-    /**
-     * Queue every song in the playlist for offline download (progress floaters come from the downloader).
-     */
+    /** Queue every song in the playlist for offline download (progress floaters come from the downloader). */
     fun downloadAll() {
         state.items.forEach { container.downloader.download(it) }
     }

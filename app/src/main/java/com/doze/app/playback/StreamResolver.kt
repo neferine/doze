@@ -7,20 +7,24 @@ import com.doze.core.pickAudioFormat
 import kotlinx.coroutines.runBlocking
 import java.io.IOException
 
-/**
- * A resolved, playable audio stream for a songId.
- */
+/** A resolved, playable audio stream for a songId. */
 data class ResolvedStream(val format: AudioFormat)
 
+/**
+ * Just-in-time stream resolving (M2/M5):
+ * shared in-memory URL cache (absolute expiry) -> [YouTube.player] cascade -> [pickAudioFormat]
+ * using the saved audio-quality preference -> cache.
+ * The caches live in the companion object so Settings "Clear cache" can evict them
+ * from the UI process side (same process as the service in v1).
+ * Thread-safe enough for ExoPlayer's single loader thread + occasional reuse.
+ */
 class StreamResolver(
     private val youTube: YouTube = YouTube(),
     private val qualityProvider: suspend () -> AudioQuality = { AudioQuality.AUTO },
 ) {
     private data class CachedUrl(val url: String, val expiresAtMs: Long, val itag: Int, val contentLength: Long?)
 
-    /**
-     * Resolve [songId] to a playable format or throw [IOException] with a plain-English reason.
-     */
+    /** Resolve [songId] to a playable format or throw [IOException] with a plain-English reason. */
     suspend fun resolve(songId: String): ResolvedStream {
         val now = System.currentTimeMillis()
         urlCache[songId]?.let { cached ->
@@ -44,9 +48,7 @@ class StreamResolver(
         return ResolvedStream(format)
     }
 
-    /**
-     * Blocking bridge for ExoPlayer's loader thread (DataSource.open is synchronous).
-     */
+    /** Blocking bridge for ExoPlayer's loader thread (DataSource.open is synchronous). */
     fun resolveStreamBlocking(songId: String): ResolvedStream = try {
         runBlocking { resolve(songId) }
     } catch (e: IOException) {
@@ -59,16 +61,12 @@ class StreamResolver(
         private val urlCache = mutableMapOf<String, CachedUrl>()
         private val preferredItag = mutableMapOf<String, Int>()
 
-        /**
-         * Drop one song's cached URL (used by the 403 retry path in ResolvingDataSource).
-         */
+        /** Drop one song's cached URL (used by the 403 retry path in ResolvingDataSource). */
         fun evict(songId: String) {
             urlCache.remove(songId)
         }
 
-        /**
-         * Clear all cached stream URLs and preferred formats (Settings: Clear cache).
-         */
+        /** Clear all cached stream URLs and preferred formats (Settings: Clear cache). */
         fun clearCaches() {
             urlCache.clear()
             preferredItag.clear()

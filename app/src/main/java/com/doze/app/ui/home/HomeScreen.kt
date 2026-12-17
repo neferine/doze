@@ -83,343 +83,364 @@ fun HomeScreen(
         onRefresh = { viewModel.load() },
         modifier = Modifier.fillMaxSize(),
     ) {
-    Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp)
-    ) {
-        // The persistent app header (Doze + Search, in DozeApp) sits above this content.
-        Spacer(Modifier.height(8.dp))
+        Column(
+            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp)
+        ) {
+            // The persistent app header (Doze + Search, in DozeApp) sits above this content.
+            Spacer(Modifier.height(8.dp))
 
-        if (state.loading && state.browseItems.isEmpty() && state.recentEvents.isEmpty()) {
-            LoadingState("Loading home...")
-            return@Column
-        }
+            if (state.loading && state.browseItems.isEmpty() && state.recentEvents.isEmpty()) {
+                LoadingState("Loading home...")
+                return@Column
+            }
 
-        fun playOrNotify(items: List<SongItem>, index: Int) {
-            val item = items.getOrNull(index) ?: return
-            if (item.isPlayable) onPlayItems(items, index) else onNonPlayable(item)
-        }
+            fun playOrNotify(items: List<SongItem>, index: Int) {
+                val item = items.getOrNull(index) ?: return
+                if (item.isPlayable) onPlayItems(items, index) else onNonPlayable(item)
+            }
 
-        fun indexIn(items: List<SongItem>, item: SongItem): Int {
-            val byId = items.indexOfFirst { it.id.isNotBlank() && it.id == item.id }
-            return if (byId >= 0) byId else items.indexOf(item)
-        }
+            fun indexIn(items: List<SongItem>, item: SongItem): Int {
+                val byId = items.indexOfFirst { it.id.isNotBlank() && it.id == item.id }
+                return if (byId >= 0) byId else items.indexOf(item)
+            }
 
-        // Favorite artists: distinct artists ranked by listening (most played first, then recency), enriched
-        // with an artist browseId from the browse feed's linked artist refs when the local history item
-        // carries none. Tapping opens the artist page when a browseId is known, else plays the representative
-        // song.
-        val favoriteArtists = run {
-            val candidates = mutableListOf<SongItem>()
-            candidates += state.mostPlayedItems
-            candidates += state.jumpBackItems.filter { c -> candidates.none { it.id == c.id } }
-            if (candidates.isEmpty()) candidates += state.browseItems
-            val seen = mutableSetOf<String>()
-            val favorites = mutableListOf<FavoriteArtist>()
-            for (candidate in candidates) {
-                val artistName = candidate.artist.trim()
-                if (artistName.isEmpty()) continue
-                if (!seen.add(artistName.lowercase())) continue
-                val browseId = candidate.artistRefs.firstOrNull()?.browseId
-                    ?: state.browseItems.firstNotNullOfOrNull { browseItem ->
-                        browseItem.artistRefs.firstOrNull {
-                            it.name.equals(artistName, ignoreCase = true)
-                        }?.browseId
-                    }
-                favorites += FavoriteArtist(
-                    name = artistName,
-                    thumbnailUrl = candidate.thumbnailUrl,
-                    browseId = browseId,
-                ) {
-                    if (!browseId.isNullOrBlank()) {
-                        onOpenArtist(
-                            SongItem(
-                                id = "",
-                                title = artistName,
-                                thumbnailUrl = candidate.thumbnailUrl,
-                                browseId = browseId,
-                                kind = ItemKind.ARTIST,
+            // Favorite artists: distinct artists ranked by listening (most played first,
+            // then recency), enriched with an artist browseId from the browse feed's
+            // linked artist refs when the local history item carries none. Tapping opens
+            // the artist page when a browseId is known, else plays the representative song.
+            val favoriteArtists = run {
+                val candidates = mutableListOf<SongItem>()
+                candidates += state.mostPlayedItems
+                candidates += state.jumpBackItems.filter { c -> candidates.none { it.id == c.id } }
+                if (candidates.isEmpty()) candidates += state.browseItems
+                val seen = mutableSetOf<String>()
+                val favorites = mutableListOf<FavoriteArtist>()
+                for (candidate in candidates) {
+                    val artistName = candidate.artist.trim()
+                    if (artistName.isEmpty()) continue
+                    if (!seen.add(artistName.lowercase())) continue
+                    val browseId = candidate.artistRefs.firstOrNull()?.browseId
+                        ?: state.browseItems.firstNotNullOfOrNull { browseItem ->
+                            browseItem.artistRefs.firstOrNull {
+                                it.name.equals(artistName, ignoreCase = true)
+                            }?.browseId
+                        }
+                    favorites += FavoriteArtist(
+                        name = artistName,
+                        thumbnailUrl = candidate.thumbnailUrl,
+                        browseId = browseId,
+                    ) {
+                        if (!browseId.isNullOrBlank()) {
+                            onOpenArtist(
+                                SongItem(
+                                    id = "",
+                                    title = artistName,
+                                    thumbnailUrl = candidate.thumbnailUrl,
+                                    browseId = browseId,
+                                    kind = ItemKind.ARTIST,
+                                )
                             )
-                        )
-                    } else if (candidate.isPlayable) {
-                        val source = listOf(state.mostPlayedItems, state.jumpBackItems, state.browseItems)
-                            .firstOrNull { list -> list.any { it.id == candidate.id } }
-                            ?: listOf(candidate)
-                        playOrNotify(source, indexIn(source, candidate))
+                        } else if (candidate.isPlayable) {
+                            val source = listOf(state.mostPlayedItems, state.jumpBackItems, state.browseItems)
+                                .firstOrNull { list -> list.any { it.id == candidate.id } }
+                                ?: listOf(candidate)
+                            playOrNotify(source, indexIn(source, candidate))
+                        }
                     }
+                    if (favorites.size >= 10) break
                 }
-                if (favorites.size >= 10) break
+                // QA-09: followed artists lead the favorites row (stable sort).
+                favorites.sortByDescending {
+                    it.browseId != null && it.browseId in state.followedIds
+                }
+                favorites
             }
-            // Followed artists lead the favorites row (stable sort).
-            favorites.sortByDescending {
-                it.browseId != null && it.browseId in state.followedIds
-            }
-            favorites
-        }
 
-        // Personalised labels only when local history actually exists.
-        val hasHistory = state.mostPlayedItems.isNotEmpty() || state.jumpBackItems.isNotEmpty()
+            // QA-11: personalised labels only when local history actually exists.
+            val hasHistory = state.mostPlayedItems.isNotEmpty() || state.jumpBackItems.isNotEmpty()
 
-        // For you: locally generated radio picks from the taste profile (plays, likes, follows) - weighted
-        // shuffle, so each refresh differs. Hidden while empty.
-        if (state.forYouItems.isNotEmpty()) {
-            SectionHeader(
-                title = "For you",
-                subtitle = "Built from what you play, like and follow",
-                onTrailingClick = { viewModel.refreshForYou() },
-                trailingIcon = Icons.Rounded.Refresh,
-                trailingDescription = "Refresh",
-            )
-            Spacer(Modifier.height(16.dp))
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                val items = state.forYouItems
-                itemsIndexed(items) { index, item ->
-                    ShelfCard(item) { onPlayItems(items, index) }
-                }
-            }
-            Spacer(Modifier.height(32.dp))
-        }
-
-        if (favoriteArtists.isNotEmpty()) {
-            SectionHeader(if (hasHistory) "Your favorite artists" else "Artists to explore")
-            Spacer(Modifier.height(16.dp))
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                items(favoriteArtists) { artist ->
-                    FavoriteArtistCircle(artist) { artist.onClick() }
-                }
-            }
-            Spacer(Modifier.height(32.dp))
-        }
-
-        val distinctPlayed = state.recentEvents.map { it.songId }.toSet().size
-        val totalListenedMs = state.recentEvents.sumOf { it.durationMs }
-        if (distinctPlayed >= 10 || totalListenedMs >= 30 * 60 * 1000L) {
-            YearMusicBanner { onOpenLibrary() }
-            Spacer(Modifier.height(32.dp))
-        }
-
-        // Play how you feel: gradient "Your mix" circle (most-played queue) plus mood circles matched from the
-        // real category list by keyword.
-        val mixItems = state.mostPlayedItems
-            .ifEmpty { state.jumpBackItems }
-            .ifEmpty { state.browseItems.filter { it.isPlayable } }
-
-        val moodKeywords = listOf(
-            "happy", "party", "workout", "chill", "relax", "focus", "energ", "romance", "sleep", "commute",
-        )
-        val moodCategories = moodKeywords.mapNotNull { keyword ->
-            state.categories.flatMap { it.items }
-                .firstOrNull { it.title.contains(keyword, ignoreCase = true) }
-        }.distinctBy { "${it.browseId}/${it.params}" }
-        if (mixItems.isNotEmpty() || moodCategories.isNotEmpty()) {
-            SectionHeader("Play how you feel")
-            Spacer(Modifier.height(16.dp))
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                if (mixItems.isNotEmpty()) {
-                    item {
-                        MoodCircle(
-                            label = if (hasHistory) "Your mix" else "Fresh mix",
-                            gradient = true,
-                            onClick = {
-                                onPlayItems(mixItems, 0)
-                            },
-                        )
-                    }
-                }
-                items(moodCategories.take(4)) { category ->
-                    MoodCircle(
-                        label = category.title,
-                        gradient = false,
-                        tint = category.colorArgb?.let { Color(it.toInt()) }
-                            ?: MaterialTheme.colorScheme.primary,
-                        onClick = { onOpenCategory(category) },
-                    )
-                }
-            }
-            Spacer(Modifier.height(32.dp))
-        }
-
-        if (state.jumpBackItems.isNotEmpty()) {
-            SectionHeader("Jump back in", "Pick up where you left off")
-            Spacer(Modifier.height(16.dp))
-            val jumpBack = state.jumpBackItems
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                items(jumpBack.take(8).chunked(2)) { pair ->
-                    WideSongCard(pair) { item -> playOrNotify(jumpBack, indexIn(jumpBack, item)) }
-                }
-            }
-            Spacer(Modifier.height(32.dp))
-        }
-
-        // Recommended from the live browse feed: large square cards.
-        SectionHeader("Recommended for you", "Fresh picks from the home feed")
-        Spacer(Modifier.height(16.dp))
-        if (state.browseError != null && state.browseItems.isEmpty()) {
-            ErrorState(state.browseError) { viewModel.load() }
-        } else if (state.browseItems.isNotEmpty()) {
-            val recommended = state.browseItems
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                items(recommended) { item ->
-                    ShelfCard(item, cardWidth = 188.dp) {
-                        playOrNotify(recommended, indexIn(recommended, item))
-                    }
-                }
-            }
-        }
-        Spacer(Modifier.height(32.dp))
-
-        // Most played (local stats): shelf of square cards.
-        if (state.mostPlayedItems.isNotEmpty()) {
-            val mostPlayed = state.mostPlayedItems
-            SectionHeader("Most played", "Your top songs by listening time")
-            Spacer(Modifier.height(16.dp))
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                items(mostPlayed) { item ->
-                    ShelfCard(item, cardWidth = 168.dp) {
-                        playOrNotify(mostPlayed, indexIn(mostPlayed, item))
-                    }
-                }
-            }
-            Spacer(Modifier.height(32.dp))
-        }
-
-        val playedByArtist = (state.mostPlayedItems + state.jumpBackItems)
-            .groupingBy { it.artist.lowercase() }.eachCount()
-        val hundredArtists = favoriteArtists
-            .filter { (playedByArtist[it.name.lowercase()] ?: 0) > 0 }
-            .take(6)
-        if (hundredArtists.isNotEmpty()) {
-            SectionHeader("100% for you", "More from the artists you love")
-            Spacer(Modifier.height(16.dp))
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                items(hundredArtists) { artist ->
-                    val plays = playedByArtist[artist.name.lowercase()] ?: 0
-                    val subtitle = if (plays == 1) "1 song you played" else "$plays songs you played"
-                    HundredPercentCard(artist, subtitle) { artist.onClick() }
-                }
-            }
-            Spacer(Modifier.height(32.dp))
-        }
-
-        run {
-            val songsByArtist = (state.mostPlayedItems + state.jumpBackItems + state.browseItems)
-                .distinctBy { it.id.ifBlank { it.title + it.artist } }
-                .groupBy { it.artist.trim().lowercase() }
-            // Require >=2 distinct artworks so cards are not empty slabs.
-            val madeForYou = favoriteArtists
-                .filter { artist ->
-                    val songs = songsByArtist[artist.name.lowercase()].orEmpty()
-                    songs.any { s -> s.isPlayable } &&
-                        songs.mapNotNull { it.thumbnailUrl }.distinct().size >= 2
-                }
-                .take(4)
-            if (madeForYou.isNotEmpty()) {
-                SectionHeader("Made for you")
+            // For you: locally generated radio picks from the taste profile (plays, likes,
+            // follows) - weighted shuffle, so each refresh differs. Hidden while empty.
+            if (state.forYouItems.isNotEmpty()) {
+                SectionHeader(
+                    title = "For you",
+                    subtitle = "Built from what you play, like and follow",
+                    onTrailingClick = { viewModel.refreshForYou() },
+                    trailingIcon = Icons.Rounded.Refresh,
+                    trailingDescription = "Refresh",
+                )
                 Spacer(Modifier.height(16.dp))
                 LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                    itemsIndexed(madeForYou) { index, artist ->
-                        val songs = songsByArtist[artist.name.lowercase()].orEmpty()
-                        MadeForYouCard(artist, songs, pastelIndex = index) {
-                            val playable = songs.filter { it.isPlayable }
-                            if (playable.isNotEmpty()) onPlayItems(playable, 0) else artist.onClick()
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    val items = state.forYouItems
+                    itemsIndexed(items) { index, item ->
+                        ShelfCard(item) { onPlayItems(items, index) }
+                    }
+                }
+                Spacer(Modifier.height(32.dp))
+            }
+
+            if (favoriteArtists.isNotEmpty()) {
+                SectionHeader(if (hasHistory) "Your favorite artists" else "Artists to explore")
+                Spacer(Modifier.height(16.dp))
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    items(favoriteArtists) { artist ->
+                        FavoriteArtistCircle(artist) { artist.onClick() }
+                    }
+                }
+                Spacer(Modifier.height(32.dp))
+            }
+
+            // Your year in music: stats banner into Library (adapted Deezer Year promo;
+            // Doze has local stats there, no quiz/recap backend to fake). QA-11: only
+            // after a meaningful listening threshold (>=10 distinct songs or >=30 min).
+            val distinctPlayed = state.recentEvents.map { it.songId }.toSet().size
+            val totalListenedMs = state.recentEvents.sumOf { it.durationMs }
+            if (distinctPlayed >= 10 || totalListenedMs >= 30 * 60 * 1000L) {
+                YearMusicBanner { onOpenLibrary() }
+                Spacer(Modifier.height(32.dp))
+            }
+
+            // Play how you feel: gradient "Your mix" circle (most-played queue) plus
+            // mood circles matched from the real category list by keyword.
+            val mixItems = state.mostPlayedItems
+                .ifEmpty { state.jumpBackItems }
+                .ifEmpty { state.browseItems.filter { it.isPlayable } }
+            // QA-25 root cause: category rows share a browseId and differ by params,
+            // so distinctBy(browseId) collapsed every mood after the first match
+            // (Party). Distinct by browseId+params, and match title stems
+            // ("energ" catches "Energize", which "energy" does not).
+            val moodKeywords = listOf(
+                "happy", "party", "workout", "chill", "relax", "focus", "energ", "romance", "sleep", "commute",
+            )
+            val moodCategories = moodKeywords.mapNotNull { keyword ->
+                state.categories.flatMap { it.items }
+                    .firstOrNull { it.title.contains(keyword, ignoreCase = true) }
+            }.distinctBy { "${it.browseId}/${it.params}" }
+            if (mixItems.isNotEmpty() || moodCategories.isNotEmpty()) {
+                SectionHeader("Play how you feel")
+                Spacer(Modifier.height(16.dp))
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    if (mixItems.isNotEmpty()) {
+                        item {
+                            MoodCircle(
+                                label = if (hasHistory) "Your mix" else "Fresh mix",
+                                gradient = true,
+                                onClick = {
+                                    onPlayItems(mixItems, 0)
+                                },
+                            )
+                        }
+                    }
+                    items(moodCategories.take(4)) { category ->
+                        MoodCircle(
+                            label = category.title,
+                            gradient = false,
+                            tint = category.colorArgb?.let { Color(it.toInt()) }
+                                ?: MaterialTheme.colorScheme.primary,
+                            onClick = { onOpenCategory(category) },
+                        )
+                    }
+                }
+                Spacer(Modifier.height(32.dp))
+            }
+
+            // Jump back in: wide cards with two compact rows each (Deezer "Mixes" pattern).
+            if (state.jumpBackItems.isNotEmpty()) {
+                SectionHeader("Jump back in", "Pick up where you left off")
+                Spacer(Modifier.height(16.dp))
+                val jumpBack = state.jumpBackItems
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    items(jumpBack.take(8).chunked(2)) { pair ->
+                        WideSongCard(pair) { item -> playOrNotify(jumpBack, indexIn(jumpBack, item)) }
+                    }
+                }
+                Spacer(Modifier.height(32.dp))
+            }
+
+            // Recommended from the live browse feed: large square cards.
+            SectionHeader("Recommended for you", "Fresh picks from the home feed")
+            Spacer(Modifier.height(16.dp))
+            if (state.browseError != null && state.browseItems.isEmpty()) {
+                ErrorState(state.browseError) { viewModel.load() }
+            } else if (state.browseItems.isNotEmpty()) {
+                val recommended = state.browseItems
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    items(recommended) { item ->
+                        ShelfCard(item, cardWidth = 188.dp) {
+                            playOrNotify(recommended, indexIn(recommended, item))
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(32.dp))
+
+            // Most played (local stats): shelf of square cards.
+            if (state.mostPlayedItems.isNotEmpty()) {
+                val mostPlayed = state.mostPlayedItems
+                SectionHeader("Most played", "Your top songs by listening time")
+                Spacer(Modifier.height(16.dp))
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    items(mostPlayed) { item ->
+                        ShelfCard(item, cardWidth = 168.dp) {
+                            playOrNotify(mostPlayed, indexIn(mostPlayed, item))
                         }
                     }
                 }
                 Spacer(Modifier.height(32.dp))
             }
-        }
 
-        if (state.playlists.isNotEmpty()) {
-            SectionHeader(
-                "Playlists you love",
-                "Playlists you created",
-                onTrailingClick = { onOpenLibrary() },
-            )
-            Spacer(Modifier.height(16.dp))
-            val thumbsByPlaylist = state.previewThumbs.groupBy(
-                keySelector = { it.playlistId },
-                valueTransform = { it.thumbnailUrl },
-            )
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                items(state.playlists) { playlist ->
-                    PlaylistHomeCard(
-                        name = playlist.name,
-                        songCount = playlist.songCount,
-                        thumbs = thumbsByPlaylist[playlist.id].orEmpty().take(4),
-                    ) { onOpenPlaylist(playlist.id) }
+            // 100% for you: black-header artist cards (Deezer pattern), from favorite
+            // artists. QA-11: only artists actually played locally (plays > 0) — a
+            // "100%" badge over generic feed content would be a false claim.
+            val playedByArtist = (state.mostPlayedItems + state.jumpBackItems)
+                .groupingBy { it.artist.lowercase() }.eachCount()
+            val hundredArtists = favoriteArtists
+                .filter { (playedByArtist[it.name.lowercase()] ?: 0) > 0 }
+                .take(6)
+            if (hundredArtists.isNotEmpty()) {
+                SectionHeader("100% for you", "More from the artists you love")
+                Spacer(Modifier.height(16.dp))
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    items(hundredArtists) { artist ->
+                        val plays = playedByArtist[artist.name.lowercase()] ?: 0
+                        val subtitle = if (plays == 1) "1 song you played" else "$plays songs you played"
+                        HundredPercentCard(artist, subtitle) { artist.onClick() }
+                    }
                 }
+                Spacer(Modifier.height(32.dp))
             }
-            Spacer(Modifier.height(32.dp))
-        }
 
-        // Since you like <top artist>: huge circles of related artists (loaded by HomeViewModel from that
-        // artist's Related shelf). Hidden without history.
-        if (state.sinceYouLikeItems.isNotEmpty() && !state.sinceYouLikeArtist.isNullOrBlank()) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                CircleArtwork(state.sinceYouLikeThumb, 44.dp)
-                Spacer(Modifier.width(14.dp))
-                Column {
-                    Text(
-                        text = "Since you like",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        text = state.sinceYouLikeArtist.orEmpty(),
-                        style = MaterialTheme.typography.headlineSmall,
-                    )
+            // Made for you: pastel artist cards with overlapping photo circles and a
+            // "Featuring <song titles>" caption (Deezer pattern). Songs per artist come
+            // from history + browse; tapping plays that artist's queue.
+            run {
+                val songsByArtist = (state.mostPlayedItems + state.jumpBackItems + state.browseItems)
+                    .distinctBy { it.id.ifBlank { it.title + it.artist } }
+                    .groupBy { it.artist.trim().lowercase() }
+                // QA-11: require >=2 distinct artworks so cards are not empty slabs.
+                val madeForYou = favoriteArtists
+                    .filter { artist ->
+                        val songs = songsByArtist[artist.name.lowercase()].orEmpty()
+                        songs.any { s -> s.isPlayable } &&
+                                songs.mapNotNull { it.thumbnailUrl }.distinct().size >= 2
+                    }
+                    .take(4)
+                if (madeForYou.isNotEmpty()) {
+                    SectionHeader("Made for you")
+                    Spacer(Modifier.height(16.dp))
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        itemsIndexed(madeForYou) { index, artist ->
+                            val songs = songsByArtist[artist.name.lowercase()].orEmpty()
+                            MadeForYouCard(artist, songs, pastelIndex = index) {
+                                val playable = songs.filter { it.isPlayable }
+                                if (playable.isNotEmpty()) onPlayItems(playable, 0) else artist.onClick()
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(32.dp))
                 }
             }
-            Spacer(Modifier.height(16.dp))
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                items(state.sinceYouLikeItems) { item ->
-                    FavoriteArtistCircle(
-                        FavoriteArtist(item.title, item.thumbnailUrl) { onOpenArtist(item) },
-                        width = 132.dp,
-                    ) { onOpenArtist(item) }
-                }
-            }
-            Spacer(Modifier.height(32.dp))
-        }
 
-        if (state.categories.isNotEmpty()) {
-            SectionHeader("Moods and genres", "Browse by mood or genre")
-            Spacer(Modifier.height(16.dp))
-            val categoryCards = state.categories.flatMap { group ->
-                group.items.map { category -> category to group.title }
+            // Playlists you love: local playlists as 2x2 collage cards (Deezer pattern).
+            if (state.playlists.isNotEmpty()) {
+                SectionHeader(
+                    "Playlists you love",
+                    "Playlists you created",
+                    onTrailingClick = { onOpenLibrary() },
+                )
+                Spacer(Modifier.height(16.dp))
+                val thumbsByPlaylist = state.previewThumbs.groupBy(
+                    keySelector = { it.playlistId },
+                    valueTransform = { it.thumbnailUrl },
+                )
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    items(state.playlists) { playlist ->
+                        PlaylistHomeCard(
+                            name = playlist.name,
+                            songCount = playlist.songCount,
+                            thumbs = thumbsByPlaylist[playlist.id].orEmpty().take(4),
+                        ) { onOpenPlaylist(playlist.id) }
+                    }
+                }
+                Spacer(Modifier.height(32.dp))
             }
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                items(categoryCards) { (category, groupTitle) ->
-                    GenreCard(category, groupTitle) { onOpenCategory(category) }
+
+            // Since you like <top artist>: huge circles of related artists (loaded by
+            // HomeViewModel from that artist's Related shelf). Hidden without history.
+            if (state.sinceYouLikeItems.isNotEmpty() && !state.sinceYouLikeArtist.isNullOrBlank()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircleArtwork(state.sinceYouLikeThumb, 44.dp)
+                    Spacer(Modifier.width(14.dp))
+                    Column {
+                        Text(
+                            text = "Since you like",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = state.sinceYouLikeArtist.orEmpty(),
+                            style = MaterialTheme.typography.headlineSmall,
+                        )
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    items(state.sinceYouLikeItems) { item ->
+                        FavoriteArtistCircle(
+                            FavoriteArtist(item.title, item.thumbnailUrl) { onOpenArtist(item) },
+                            width = 132.dp,
+                        ) { onOpenArtist(item) }
+                    }
+                }
+                Spacer(Modifier.height(32.dp))
+            }
+
+            // Categories (A2): large solid-color cards in a horizontal row (Deezer
+            // "Best of per genre" pattern); caption below is the API group title.
+            if (state.categories.isNotEmpty()) {
+                SectionHeader("Moods and genres", "Browse by mood or genre")
+                Spacer(Modifier.height(16.dp))
+                val categoryCards = state.categories.flatMap { group ->
+                    group.items.map { category -> category to group.title }
+                }
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    items(categoryCards) { (category, groupTitle) ->
+                        GenreCard(category, groupTitle) { onOpenCategory(category) }
+                    }
                 }
             }
+            Spacer(Modifier.height(8.dp))
         }
-        Spacer(Modifier.height(8.dp))
-    }
     }
 }
 
+/**
+ * Bold section header with an optional grey subtitle underneath (Deezer pattern).
+ * [onTrailingClick] adds the ">" see-all chevron — only where a real destination
+ * exists, never as decoration.
+ */
 @Composable
 private fun SectionHeader(
     title: String,
@@ -456,9 +477,7 @@ private fun SectionHeader(
     }
 }
 
-/**
- * A favorite artist entry: display name, representative artwork, and tap behavior.
- */
+/** A favorite artist entry: display name, representative artwork, and tap behavior. */
 private class FavoriteArtist(
     val name: String,
     val thumbnailUrl: String?,
@@ -466,9 +485,7 @@ private class FavoriteArtist(
     val onClick: () -> Unit,
 )
 
-/**
- * Circular artwork (artist photo/song art) with sharp-variant attempt and fallback.
- */
+/** Circular artwork (artist photo/song art) with sharp-variant attempt and fallback. */
 @Composable
 private fun CircleArtwork(url: String?, size: Dp, modifier: Modifier = Modifier) {
     var displayUrl by remember(url) { mutableStateOf(highResArtworkUrl(url)) }
@@ -489,9 +506,7 @@ private fun CircleArtwork(url: String?, size: Dp, modifier: Modifier = Modifier)
     }
 }
 
-/**
- * Circular artist photo with the name centered underneath (two lines reserved).
- */
+/** Circular artist photo with the name centered underneath (two lines reserved). */
 @Composable
 private fun FavoriteArtistCircle(artist: FavoriteArtist, width: Dp = 88.dp, onClick: () -> Unit) {
     Column(
@@ -513,6 +528,10 @@ private fun FavoriteArtistCircle(artist: FavoriteArtist, width: Dp = 88.dp, onCl
     }
 }
 
+/**
+ * Wide rounded card holding up to two compact song rows (small artwork, title,
+ * artist), Deezer "Mixes inspired by..." style. Tapping a row plays it.
+ */
 @Composable
 private fun WideSongCard(items: List<SongItem>, onPlay: (SongItem) -> Unit) {
     Column(
@@ -522,9 +541,9 @@ private fun WideSongCard(items: List<SongItem>, onPlay: (SongItem) -> Unit) {
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         items.forEach { item ->
-            // Now-playing highlight matches SongRow behaviour.
+            // QA-33: now-playing highlight matches SongRow behaviour.
             val isCurrent = LocalNowPlayingInfo.current.songId != null &&
-                item.id.isNotBlank() && item.id == LocalNowPlayingInfo.current.songId
+                    item.id.isNotBlank() && item.id == LocalNowPlayingInfo.current.songId
             Row(
                 modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
                     .background(
@@ -571,9 +590,7 @@ private fun WideSongCard(items: List<SongItem>, onPlay: (SongItem) -> Unit) {
     }
 }
 
-/**
- * Square artwork card with bold title/artist below (Recommended and Most played shelves).
- */
+/** Square artwork card with bold title/artist below (Recommended and Most played shelves). */
 @Composable
 private fun ShelfCard(item: SongItem, cardWidth: Dp = 168.dp, onClick: () -> Unit) {
     Column(
@@ -588,7 +605,7 @@ private fun ShelfCard(item: SongItem, cardWidth: Dp = 168.dp, onClick: () -> Uni
     ) {
         ArtworkImage(item.thumbnailUrl, cardWidth)
         Spacer(Modifier.height(8.dp))
-        // 3dp start gutter so the first glyph is never clipped by the card clip.
+        // QA-12: 3dp start gutter so the first glyph is never clipped by the card clip.
         Text(
             text = item.title,
             style = MaterialTheme.typography.titleMedium,
@@ -609,6 +626,7 @@ private fun ShelfCard(item: SongItem, cardWidth: Dp = 168.dp, onClick: () -> Uni
     }
 }
 
+/** Teal-gradient stats banner into Library (adapted Deezer Year promo card). */
 @Composable
 private fun YearMusicBanner(onClick: () -> Unit) {
     Box(
@@ -643,9 +661,7 @@ private fun YearMusicBanner(onClick: () -> Unit) {
     }
 }
 
-/**
- * Big mood circle: gradient "Your mix" (play icon) or a solid category circle (note icon).
- */
+/** Big mood circle: gradient "Your mix" (play icon) or a solid category circle (note icon). */
 @Composable
 private fun MoodCircle(
     label: String,
@@ -709,6 +725,7 @@ private fun MoodCircle(
     }
 }
 
+/** "100% <artist>" card: black header strip over full-bleed artwork (Deezer pattern). */
 @Composable
 private fun HundredPercentCard(artist: FavoriteArtist, subtitle: String, onClick: () -> Unit) {
     Column(
@@ -757,16 +774,19 @@ private fun HundredPercentCard(artist: FavoriteArtist, subtitle: String, onClick
     }
 }
 
-/**
- * Luminance-based readable foreground (dark text on light fills, white on dark).
- */
+/** Luminance-based readable foreground (dark text on light fills, white on dark). */
 private fun readableForeground(bg: Color): Color {
     val luminance = 0.299 * ((bg.red * 255f)).toDouble() +
-        0.587 * ((bg.green * 255f)).toDouble() +
-        0.114 * ((bg.blue * 255f)).toDouble()
+            0.587 * ((bg.green * 255f)).toDouble() +
+            0.114 * ((bg.blue * 255f)).toDouble()
     return if (luminance > 150.0) Color(0xFF101A18) else Color.White
 }
 
+/**
+ * "Made for you" pastel artist card (Deezer pattern): bold artist name top-left on
+ * an artwork-tinted pastel, overlapping circular song artworks along the bottom,
+ * DOZE wordmark bottom-right, and a "Featuring <song titles>" caption below.
+ */
 @Composable
 private fun MadeForYouCard(
     artist: FavoriteArtist,
@@ -839,6 +859,7 @@ private fun MadeForYouCard(
     }
 }
 
+/** Local playlist card with 2x2 artwork collage, name, and song count (Deezer pattern). */
 @Composable
 private fun PlaylistHomeCard(
     name: String,
@@ -906,9 +927,7 @@ private fun PlaylistHomeCard(
     }
 }
 
-/**
- * One playlist collage cell: cropped artwork with sharp-variant attempt and fallback.
- */
+/** One playlist collage cell: cropped artwork with sharp-variant attempt and fallback. */
 @Composable
 private fun PlaylistCollageCell(url: String?, modifier: Modifier = Modifier) {
     if (url.isNullOrBlank()) {
@@ -925,6 +944,11 @@ private fun PlaylistCollageCell(url: String?, modifier: Modifier = Modifier) {
     )
 }
 
+/**
+ * Large solid-color category card (server leftStripeColor), Deezer "Best of per
+ * genre" pattern: big bold title inside the card, group title as caption below.
+ * Text contrast picked by luminance.
+ */
 @Composable
 private fun GenreCard(
     category: com.doze.core.CategoryItem,

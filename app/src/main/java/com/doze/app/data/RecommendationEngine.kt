@@ -6,15 +6,21 @@ import kotlin.math.exp
 import kotlin.random.Random
 
 /**
- * No BPM: the player API doesn't expose tempo, and estimating it from audio would mean decoding every
- * track - out of scope. Categories/moods are seeded indirectly through the songs the user actually
- * played.
+ * Local taste-based feed generator (A3 "taste events").
+ *
+ * Builds an affinity profile from what the user actually does on this phone - play
+ * events (recency- and listen-time-weighted), likes and followed artists - then seeds
+ * YouTube's automix radio from the strongest songs and re-ranks the results by that
+ * profile. Weighted random sampling with a per-artist cap keeps each refresh fresh
+ * and varied instead of repeating the same order.
+ *
+ * No BPM: the player API doesn't expose tempo, and estimating it from audio would mean
+ * decoding every track - out of scope. Categories/moods are seeded indirectly through
+ * the songs the user actually played.
  */
 class RecommendationEngine(private val container: AppContainer) {
 
-    /**
-     * Artist name -> affinity score (higher = more loved).
-     */
+    /** Artist name -> affinity score (higher = more loved). */
     suspend fun artistAffinity(): Map<String, Double> {
         val scores = mutableMapOf<String, Double>()
         val now = System.currentTimeMillis()
@@ -44,9 +50,7 @@ class RecommendationEngine(private val container: AppContainer) {
         return scores
     }
 
-    /**
-     * Strongest seed songs: liked songs first, then most-listened, most-recent.
-     */
+    /** Strongest seed songs: liked songs first, then most-listened, most-recent. */
     suspend fun seedSongIds(limit: Int = 2): List<String> {
         val liked = runCatching { container.likeDao.observeLikedSongs().first() }
             .getOrDefault(emptyList())
@@ -61,8 +65,8 @@ class RecommendationEngine(private val container: AppContainer) {
     }
 
     /**
-     * Personalised shelf: radio around the strongest songs, filtered against recent plays, weighted by
-     * artist affinity, max 2 tracks per artist, random order.
+     * Personalised shelf: radio around the strongest songs, filtered against recent
+     * plays, weighted by artist affinity, max 2 tracks per artist, random order.
      */
     suspend fun forYou(limit: Int = 20): List<SongItem> {
         val seeds = seedSongIds()
@@ -106,9 +110,7 @@ class RecommendationEngine(private val container: AppContainer) {
         return picked
     }
 
-    /**
-     * Affinity raises a track's odds; a random jitter keeps every refresh different.
-     */
+    /** Affinity raises a track's odds; a random jitter keeps every refresh different. */
     private fun weight(item: SongItem, affinity: Map<String, Double>): Double {
         val score = affinity[item.artist] ?: 0.0
         return 1.0 + score.coerceAtMost(5.0) + Random.nextDouble() * 0.8

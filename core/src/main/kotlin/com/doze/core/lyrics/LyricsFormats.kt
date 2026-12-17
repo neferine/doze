@@ -8,6 +8,13 @@ import kotlinx.serialization.json.JsonPrimitive
 
 /**
  * Pure parsers for the three lyrics wire formats the providers speak:
+ *
+ *  - LRC - plain `[mm:ss.xx]` lines, and "enhanced" LRC with `<mm:ss.xx>` word
+ *    stamps in front of each word;
+ *  - TTML - Apple Music's XML, what lrc.red / BiniLyrics / BetterLyrics serve;
+ *  - plain text - Genius, and anything untimed.
+ *
+ * Everything here is unit-tested in `LyricsFormatsTest`; no network.
  */
 
 internal val LyricsJson = Json { ignoreUnknownKeys = true; isLenient = true }
@@ -18,14 +25,14 @@ private val LRC_LINE_STAMP = Regex("""\[(\d{1,3}):(\d{2})(?:[.:](\d{2,3}))?]""")
 private val LRC_WORD_STAMP = Regex("""<(\d{1,3}):(\d{2})(?:[.:](\d{2,3}))?>""")
 private val LRC_OFFSET = Regex("""\[offset:\s*([+-]?\d+)]""", RegexOption.IGNORE_CASE)
 
-/**
- * Last word of the final line has no next stamp to end it; give it a beat.
- */
+/** Last word of the final line has no next stamp to end it; give it a beat. */
 private const val LRC_TAIL_MS = 800L
 
 /**
- * Parse an LRC document. Handles the compressed form `[00:12.00][00:45.00]Chorus` (one body sung at
- * every stamp), enhanced word stamps, and the `[offset:]` tag.
+ * Parse an LRC document. Handles the compressed form `[00:12.00][00:45.00]Chorus`
+ * (one body sung at every stamp), enhanced word stamps, and the `[offset:]` tag.
+ * Metadata tags (`[ar:...]`, `[ti:...]`) are ignored. Returns an empty list for
+ * a document with no stamps at all - the caller falls back to plain text.
  */
 fun parseLrc(raw: String): List<LyricLine> {
     val text = raw.replace("\r\n", "\n").replace('\r', '\n')
@@ -55,8 +62,8 @@ private fun leadingStamps(line: String): List<MatchResult> {
     var from = 0
     while (true) {
         val match = LRC_LINE_STAMP.find(line, from) ?: break
-        // Only a run of stamps at the very start counts; a stamp inside the words is text (some lyrics
-        // genuinely quote them).
+        // Only a run of stamps at the very start counts; a stamp inside the
+        // words is text (some lyrics genuinely quote them).
         if (line.substring(from, match.range.first).isNotBlank()) break
         stamps += match
         from = match.range.last + 1
@@ -107,9 +114,10 @@ private val TTML_TAG = Regex("""<[^>]+>""")
 private val XML_ATTR = { name: String -> Regex("""\b$name\s*=\s*"([^"]*)"""", RegexOption.IGNORE_CASE) }
 
 /**
- * Parse Apple-style TTML: `<p begin end>` paragraphs (lines) containing `<span begin end>` words.
- * Paragraphs without timed spans are plain line-synced text; the document's `lrc:timing="Line"` shape
- * is the same.
+ * Parse Apple-style TTML: `<p begin end>` paragraphs (lines) containing
+ * `<span begin end>` words. Paragraphs without timed spans are plain
+ * line-synced text; the document's `lrc:timing="Line"` shape is the same.
+ * Returns empty when the document carries no paragraphs.
  */
 fun parseTtml(raw: String): List<LyricLine> {
     val text = raw.replace("<![CDATA[", "").replace("]]>", "")
@@ -119,8 +127,8 @@ fun parseTtml(raw: String): List<LyricLine> {
         val begin = ttmlTime(attrs, "begin")
         val end = ttmlTime(attrs, "end")
         val lineText = xmlText(inner)
-        // Leaf spans only: an outer span wrapping syllables would otherwise be counted twice, once with the
-        // whole word and once per syllable.
+        // Leaf spans only: an outer span wrapping syllables would otherwise be
+        // counted twice, once with the whole word and once per syllable.
         val spans = TTML_SPAN.findAll(inner).filterNot { it.groupValues[2].contains("<span", ignoreCase = true) }
             .mapNotNull { span ->
                 val start = ttmlTime(span.groupValues[1], "begin") ?: return@mapNotNull null
@@ -159,9 +167,10 @@ private fun ttmlTime(attrs: String, name: String): Long? {
 }
 
 /**
- * TTML time expression: clock form (`hh:mm:ss.mmm`, `mm:ss.mmm`) or an offset in seconds (`12.345`,
- * optionally suffixed `s`/`ms`). Frame counts (`hh:mm:ss:ff`) are approximated at 30fps - nothing in
- * the lyrics flow uses them, but a stray one shouldn't lose the whole line.
+ * TTML time expression: clock form (`hh:mm:ss.mmm`, `mm:ss.mmm`) or an offset
+ * in seconds (`12.345`, optionally suffixed `s`/`ms`). Frame counts
+ * (`hh:mm:ss:ff`) are approximated at 30fps - nothing in the lyrics flow uses
+ * them, but a stray one shouldn't lose the whole line.
  */
 internal fun parseTimeExpression(value: String): Long? {
     var v = value.trim()
@@ -193,26 +202,22 @@ internal fun parseTimeExpression(value: String): Long? {
     }
 }
 
-/**
- * Text of an XML fragment: breaks become spaces, tags drop out, entities decode.
- */
+/** Text of an XML fragment: breaks become spaces, tags drop out, entities decode. */
 private fun xmlText(raw: String): String = decodeEntities(
     TTML_TAG.replace(TTML_BR.replace(raw, " "), "")
 ).replace(Regex("""\s+"""), " ").trim()
 
 // -------------------------------------------------------- plain / any ---
 
-/**
- * Untimed lyrics: one line per entry, all stamped zero (manual scrolling).
- */
+/** Untimed lyrics: one line per entry, all stamped zero (manual scrolling). */
 fun parsePlainLyrics(raw: String): List<LyricLine> = raw.replace("\r\n", "\n").split('\n')
     .map { decodeEntities(it).trim() }
     .filter { it.isNotEmpty() }
     .map { LyricLine(0L, it) }
 
 /**
- * A provider answer of unknown shape: JSON-wrapped, TTML, LRC or plain text. Null when there is
- * nothing usable in it.
+ * A provider answer of unknown shape: JSON-wrapped, TTML, LRC or plain text.
+ * Null when there is nothing usable in it.
  */
 fun parseLyricsDocument(raw: String): List<LyricLine>? {
     val content = unwrapLyricsJson(raw) ?: return null
@@ -229,9 +234,7 @@ fun parseLyricsDocument(raw: String): List<LyricLine>? {
     return cleaned.takeIf { list -> list.any { it.text.isNotBlank() } }
 }
 
-/**
- * Providers wrap the same lyric string in one or two JSON envelopes; peel them.
- */
+/** Providers wrap the same lyric string in one or two JSON envelopes; peel them. */
 internal fun unwrapLyricsJson(raw: String): String? {
     var value = raw.removePrefix("\uFEFF").trim()
     if (value.startsWith("```")) {
@@ -264,9 +267,7 @@ private fun extractDocument(element: JsonElement): String? = when (element) {
 
 // ------------------------------------------------------------ entities ---
 
-/**
- * XML/HTML entities, numeric ones included (they carry most apostrophes).
- */
+/** XML/HTML entities, numeric ones included (they carry most apostrophes). */
 fun decodeEntities(text: String): String {
     if ('&' !in text) return text
     return text

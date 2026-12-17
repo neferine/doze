@@ -59,9 +59,7 @@ import com.doze.app.ui.components.SongRow
 import com.doze.app.ui.components.blockTouchesBehind
 import com.doze.core.SongItem
 
-/**
- * Library destinations that open as their own page (like the artist/album pages).
- */
+/** Library destinations that open as their own page (like the artist/album pages). */
 enum class LibraryPage(val title: String) {
     MAIN(""),
     FAVORITES("Favorite tracks"),
@@ -71,8 +69,8 @@ enum class LibraryPage(val title: String) {
 }
 
 /**
- * A Library sub-page: its own top bar (back, title, search or +) and content, rendered over the
- * Library tab so the bottom nav stays visible.
+ * A Library sub-page: its own top bar (back, title, search or +) and content,
+ * rendered over the Library tab so the bottom nav stays visible.
  */
 @Composable
 fun LibraryDetailPage(
@@ -162,9 +160,7 @@ fun LibraryDetailPage(
     }
 }
 
-/**
- * Liked songs as their own page: mosaic cover, title, play/shuffle and the list.
- */
+/** Liked songs as their own page: mosaic cover, title, play/shuffle and the list. */
 @Composable
 private fun FavoritesPage(
     state: LibraryUiState,
@@ -239,9 +235,7 @@ private fun FavoritesPage(
     }
 }
 
-/**
- * 4:3 mosaic cover for a collection page (heart when there is no artwork yet).
- */
+/** 4:3 mosaic cover for a collection page (heart when there is no artwork yet). */
 @Composable
 private fun CoverMosaic(thumbs: List<String?>, fallback: ImageVector) {
     Box(
@@ -277,9 +271,7 @@ private fun CoverMosaic(thumbs: List<String?>, fallback: ImageVector) {
     }
 }
 
-/**
- * Downloaded songs as their own page: offline empty state, or the list with sizes.
- */
+/** Downloaded songs as their own page: offline empty state, or the list with sizes. */
 @Composable
 private fun DownloadsPage(
     state: LibraryUiState,
@@ -378,9 +370,7 @@ private fun DownloadsPage(
     }
 }
 
-/**
- * Listening history as its own page, newest first.
- */
+/** Listening history as its own page, newest first. */
 @Composable
 private fun HistoryPage(
     state: LibraryUiState,
@@ -425,9 +415,7 @@ private fun HistoryPage(
     }
 }
 
-/**
- * All local playlists as a grid (the Library row's chevron destination).
- */
+/** All local playlists as a grid (the Library row's chevron destination). */
 @Composable
 private fun PlaylistsPage(state: LibraryUiState, onOpenPlaylist: (Long) -> Unit) {
     if (state.playlists.isEmpty()) {
@@ -453,9 +441,7 @@ private fun PlaylistsPage(state: LibraryUiState, onOpenPlaylist: (Long) -> Unit)
     }
 }
 
-/**
- * New-playlist dialog, shared by the Library page and its Playlists sub-page.
- */
+/** New-playlist dialog, shared by the Library page and its Playlists sub-page. */
 @Composable
 internal fun CreatePlaylistDialog(onDismiss: () -> Unit, onCreate: (String) -> Unit) {
     var name by remember { mutableStateOf("") }

@@ -61,6 +61,12 @@ import com.doze.app.ui.components.SongRow
 import com.doze.core.SongItem
 import com.doze.core.highResArtworkUrl
 
+/**
+ * Library, Deezer-style: one scrollable page - favorite tracks card, the last played
+ * song, playlists (horizontal cards), import from other services, downloads and
+ * listening history. The card/rows open their own pages ([LibraryPage]) like the
+ * artist/album pages; this screen only keeps the overview.
+ */
 @Composable
 fun LibraryScreen(
     viewModel: LibraryViewModel,
@@ -81,8 +87,8 @@ fun LibraryScreen(
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
 
-    // A finished import closes the dialog and opens the new playlist - that IS the confirmation - plus a
-    // short floater with the match count.
+    // A finished import closes the dialog and opens the new playlist - that IS the
+    // confirmation - plus a short floater with the match count.
     LaunchedEffect(viewModel.importPhase) {
         val done = viewModel.importPhase as? ImportPhase.Done ?: return@LaunchedEffect
         showImport = false
@@ -108,6 +114,7 @@ fun LibraryScreen(
             item { LoadingState("Loading library...") }
         }
 
+        // Favorite tracks: the liked songs, Deezer-style card with a play action.
         item {
             FavoriteTracksCard(
                 count = state.likedItems.size,
@@ -224,6 +231,7 @@ fun LibraryScreen(
     }
 }
 
+/** Deezer-style favorite tracks card: heart tile, count and a round play button. */
 @Composable
 private fun FavoriteTracksCard(
     count: Int,
@@ -278,9 +286,7 @@ private fun FavoriteTracksCard(
     }
 }
 
-/**
- * Section heading with a count and a chevron into its page (Playlists).
- */
+/** Section heading with a count and a chevron into its page (Playlists). */
 @Composable
 private fun SectionRow(
     title: String,
@@ -318,9 +324,7 @@ private fun SectionRow(
     }
 }
 
-/**
- * One rounded utility row (import, downloads, history) with an icon tile.
- */
+/** One rounded utility row (import, downloads, history) with an icon tile. */
 @Composable
 private fun LibraryActionRow(
     icon: ImageVector,
@@ -364,6 +368,7 @@ private fun LibraryActionRow(
     }
 }
 
+/** First tile of the playlists row: a "+" tile like Deezer's Create playlist. */
 @Composable
 private fun CreatePlaylistTile(onClick: () -> Unit) {
     Column(
@@ -392,6 +397,7 @@ private fun CreatePlaylistTile(onClick: () -> Unit) {
     }
 }
 
+/** Local playlist card with a 2x2 artwork collage (Deezer-style), name and track count. */
 @Composable
 internal fun PlaylistCard(
     name: String,
@@ -452,9 +458,7 @@ internal fun PlaylistCard(
     }
 }
 
-/**
- * One collage cell: cropped artwork with a sharp-variant attempt and plain fallback.
- */
+/** One collage cell: cropped artwork with a sharp-variant attempt and plain fallback. */
 @Composable
 internal fun CollageCell(url: String?, modifier: Modifier = Modifier) {
     if (url.isNullOrBlank()) {
@@ -471,9 +475,7 @@ internal fun CollageCell(url: String?, modifier: Modifier = Modifier) {
     )
 }
 
-/**
- * Import-from-link dialog: link field, live progress and the result summary.
- */
+/** Import-from-link dialog: link field, live progress and the result summary. */
 @Composable
 private fun ImportDialog(viewModel: LibraryViewModel, onDismiss: () -> Unit) {
     var link by remember { mutableStateOf("") }
@@ -556,9 +558,7 @@ private fun ImportDialog(viewModel: LibraryViewModel, onDismiss: () -> Unit) {
     )
 }
 
-/**
- * Human-readable byte size for the downloads row ("18 MB").
- */
+/** Human-readable byte size for the downloads row ("18 MB"). */
 internal fun formatBytes(bytes: Long): String = when {
     bytes >= 1L shl 30 -> "%.1f GB".format(bytes / (1L shl 30).toDouble())
     bytes >= 1L shl 20 -> "%.0f MB".format(bytes / (1L shl 20).toDouble())

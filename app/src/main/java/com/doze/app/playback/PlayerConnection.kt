@@ -25,6 +25,11 @@ import kotlinx.coroutines.launch
 import java.io.IOException
 import java.util.concurrent.Executor
 
+/**
+ * UI-facing connection to the MusicService media session (M3).
+ * Holds snapshot state the Compose UI observes; the service owns the actual player.
+ * Playback itself goes through the fake-uri resolver (see MusicService/StreamResolver).
+ */
 class PlayerConnection {
     var controller by mutableStateOf<MediaController?>(null)
         private set
@@ -46,56 +51,49 @@ class PlayerConnection {
         private set
     var repeatMode by mutableStateOf(Player.REPEAT_MODE_OFF)
         private set
-    /**
-     * Plain-English playback error for the UI, or null when healthy. Play retries after an error.
-     */
+    /** Plain-English playback error for the UI, or null when healthy. Play retries after an error. */
     var playbackError by mutableStateOf<String?>(null)
-        private set
-    var bufferedMs by mutableStateOf(0L)
         private set
 
     private var controllerFuture: ListenableFuture<MediaController>? = null
 
-    /**
-     * Invoked on every explicit play; the activity asks for the notification permission only here (first
-     * play), never at cold start.
-     */
+    /** QA-05: invoked on every explicit play; the activity asks for the
+     *  notification permission only here (first play), never at cold start. */
     var onFirstPlayRequest: (() -> Unit)? = null
 
-    // Artist fill: some search rows (top-songs shelves) carry no artist segment. Fetch the author from the
-    // player response once per such song and cache it.
+    // Artist fill: some search rows (top-songs shelves) carry no artist segment.
+    // Fetch the author from the player response once per such song and cache it.
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val youTube: YouTube by lazy { YouTube() }
     private val artistCache = mutableMapOf<String, String>()
     private val artistFetchInFlight = mutableSetOf<String>()
 
-    /**
-     * Set on release so a late connection callback cannot touch a cancelled future (crash fix).
-     */
+    /** Set on release so a late connection callback cannot touch a cancelled future (crash fix). */
     @Volatile private var released = false
 
+    /** Currently loaded song id (for now-playing row indicators, QA-33). */
     val currentSongId: String? get() = queueItems.getOrNull(currentIndex)?.id?.takeIf { it.isNotBlank() }
 
+    /** One automatic retry per media item after a source error (QA-03). */
     private var errorRetriedForCurrentItem = false
 
-    /**
-     * Last explicit seek (timeline scrub): target, origin, wall time. A seek that can't be served returns
-     * to [lastSeekOriginMs] instead of resetting.
-     */
+    /** Last explicit seek (timeline scrub): target, origin, wall time. A seek
+     *  that can't be served returns to [lastSeekOriginMs] instead of resetting. */
     private var lastSeekTargetMs: Long = 0L
     private var lastSeekOriginMs: Long = 0L
     private var lastSeekAtMs: Long = 0L
 
+    /** Consecutive error-skips (InnerTune AutoSkipNextOnError pattern): capped
+     *  so a queue of dead tracks stops with an error instead of skipping forever.
+     *  Reset on natural track completion and on manual play/next/prev/seek jumps. */
     private var consecutiveErrorSkips = 0
 
-    /**
-     * Song id whose radio queue was already fetched (one fetch per song, no hammering).
-     */
+    /** Song id whose radio queue was already fetched (one fetch per song, no hammering). */
     private var radioFetchedFor: String? = null
 
     /**
-     * Radio / autoplay: when the queue nears its end, append the automix queue for the current song so
-     * music never stops. Deduped against everything already queued.
+     * Radio / autoplay: when the queue nears its end, append the automix queue for the
+     * current song so music never stops. Deduped against everything already queued.
      */
     private fun maybeExtendQueue() {
         val c = controller ?: return
@@ -130,8 +128,9 @@ class PlayerConnection {
         }
 
         override fun onPlaybackStateChanged(state: Int) {
-            // NOTE: intentionally NOT resetting errorRetriedForCurrentItem here. READY fires during buffering
-            // between failed loads; resetting on READY caused an infinite retry loop with the position frozen at
+            // NOTE: intentionally NOT resetting errorRetriedForCurrentItem here.
+            // READY fires during buffering between failed loads; resetting on
+            // READY caused an infinite retry loop with the position frozen at
             // the seek target (every ~14s a fresh error+retry cycle).
             if (state == Player.STATE_READY) playbackError = null
             syncFrom(controller)
@@ -145,9 +144,9 @@ class PlayerConnection {
                 "Playback error (retryDone=$errorRetriedForCurrentItem): ${error.message}",
             )
             val c = controller
-            // Failed seek first: a recent forward seek that never landed means the target is beyond the reachable
-            // stream region. Retrying at the same target is pointless - return to where the user was and keep
-            // playing there (cached).
+            // Failed seek first: a recent forward seek that never landed means the target
+            // is beyond the reachable stream region. Retrying at the same target is
+            // pointless - return to where the user was and keep playing there (cached).
             if (c != null && c.mediaItemCount > 0 && isStuckSeek(c)) {
                 val origin = lastSeekOriginMs
                 android.util.Log.w(
@@ -163,21 +162,21 @@ class PlayerConnection {
                 c.play()
                 return
             }
-            // Transparently retry once with a fresh resolve (prepare() re-runs the resolver) before surfacing any
-            // error to the user.
+            // QA-03: transparently retry once with a fresh resolve (prepare()
+            // re-runs the resolver) before surfacing any error to the user.
             if (!errorRetriedForCurrentItem && c != null && c.mediaItemCount > 0) {
                 errorRetriedForCurrentItem = true
                 playbackError = null
-                // Evict the cached URL first: preparing again with the same rejected URL (skip/seek 403) would just
-                // fail identically.
+                // Evict the cached URL first: preparing again with the same
+                // rejected URL (skip/seek 403) would just fail identically.
                 c.currentMediaItem?.localConfiguration?.uri?.toString()
                     ?.let { StreamResolver.evict(it) }
                 c.prepare()
                 c.play()
                 return
             }
-            // Sequential boundary death (no recent seek): skip to the next track instead of stopping, capped so a
-            // dead queue can't skip forever.
+            // Sequential boundary death (no recent seek): skip to the next track
+            // instead of stopping, capped so a dead queue can't skip forever.
             if (c != null && consecutiveErrorSkips < 3 && c.hasNextMediaItem()) {
                 consecutiveErrorSkips++
                 android.util.Log.w(
@@ -191,7 +190,7 @@ class PlayerConnection {
                 c.play()
                 return
             }
-            // Short canonical copy that fits the mini-player's 2 lines.
+            // QA-21: short canonical copy that fits the mini-player's 2 lines.
             playbackError = when {
                 cause is androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException ->
                     "Couldn't load this song. Tap Play to retry."
@@ -229,7 +228,6 @@ class PlayerConnection {
         if (c == null) return
         hasQueue = c.mediaItemCount > 0
         isPlaying = c.isPlaying
-        bufferedMs = c.bufferedPosition.takeIf { it > 0 } ?: 0L
         shuffleEnabled = c.shuffleModeEnabled
         repeatMode = c.repeatMode
         currentIndex = c.currentMediaItemIndex
@@ -267,9 +265,7 @@ class PlayerConnection {
         }
     }
 
-    /**
-     * Connect once (idempotent). Safe to call from Activity.onCreate.
-     */
+    /** Connect once (idempotent). Safe to call from Activity.onCreate. */
     fun connect(context: Context) {
         if (controllerFuture != null) return
         released = false
@@ -293,8 +289,14 @@ class PlayerConnection {
         }, mainExecutor)
     }
 
+    /** Cached artist for [songId] fetched earlier at playback time, if any (QA-14). */
     fun cachedArtist(songId: String): String? = artistCache[songId]
 
+    /**
+     * Resolve (fetch + cache) the author for [songId] via the player response.
+     * Used by list ViewModels to fill blank row artists (QA-14) and by the
+     * now-playing sync above. Returns the cached value when already known.
+     */
     suspend fun resolveArtist(songId: String): String? {
         artistCache[songId]?.let { return it }
         if (!artistFetchInFlight.add(songId)) return null
@@ -327,6 +329,12 @@ class PlayerConnection {
         controller = null
     }
 
+    /**
+     * Play [items] starting at [startIndex]. Only playable rows (with a videoId) are queued.
+     * QA-26: an explicit Play forces sequential order (shuffle off) unless
+     * [startShuffled] is set by a dedicated Shuffle action. QA-30: logged with
+     * caller stack so any spontaneous playback can be traced.
+     */
     fun playItems(items: List<SongItem>, startIndex: Int, startShuffled: Boolean = false) {
         val c = controller ?: return
         android.util.Log.i(
@@ -350,6 +358,10 @@ class PlayerConnection {
         maybeExtendQueue()
     }
 
+    /**
+     * Restore a queue saved before process death (A3): loads it paused at the saved
+     * position. Never starts playback by itself - the user presses Play.
+     */
     fun restoreQueue(saved: com.doze.app.data.AppContainer.SavedQueue) {
         val c = controller ?: return
         if (c.mediaItemCount > 0) return
@@ -365,6 +377,7 @@ class PlayerConnection {
         )
     }
 
+    /** Jump to a queue row and play it (QA-07: tap a queue row to play that track). */
     fun seekToQueueIndex(index: Int) {
         val c = controller ?: return
         android.util.Log.i("PlayerConnection", "seekToQueueIndex=$index current=${c.currentMediaItemIndex}")
@@ -375,17 +388,13 @@ class PlayerConnection {
         c.play()
     }
 
-    /**
-     * Insert [song] right after the current item (overflow menu: Play next).
-     */
+    /** Insert [song] right after the current item (overflow menu: Play next). */
     fun playNext(song: SongItem) {
         if (!song.isPlayable) return
         controller?.addMediaItem(controller!!.currentMediaItemIndex + 1, song.toMediaItem())
     }
 
-    /**
-     * Append [song] to the end of the queue (overflow menu: Add to queue).
-     */
+    /** Append [song] to the end of the queue (overflow menu: Add to queue). */
     fun addToQueue(song: SongItem) {
         if (!song.isPlayable) return
         controller?.addMediaItem(song.toMediaItem())
@@ -394,8 +403,8 @@ class PlayerConnection {
     fun togglePlay() {
         val c = controller ?: return
         if (playbackError != null) {
-            // Retry path: evict the cached URL, then re-prepare so the resolver re-runs from scratch (the cached
-            // URL is what got rejected).
+            // Retry path: evict the cached URL, then re-prepare so the resolver
+            // re-runs from scratch (the cached URL is what got rejected).
             playbackError = null
             errorRetriedForCurrentItem = false
             c.currentMediaItem?.localConfiguration?.uri?.toString()
@@ -424,9 +433,7 @@ class PlayerConnection {
         c.setShuffleModeEnabled(!c.shuffleModeEnabled)
     }
 
-    /**
-     * Cycle repeat: off -> all -> one -> off.
-     */
+    /** Cycle repeat: off -> all -> one -> off. */
     fun cycleRepeat() {
         val c = controller ?: return
         c.repeatMode = when (c.repeatMode) {
@@ -446,8 +453,8 @@ class PlayerConnection {
 
     fun clearQueue() {
         val c = controller ?: return
-        // Logged with caller stack; regression check = no playItems/play log lines after this within an idle
-        // minute.
+        // QA-30: logged with caller stack; regression check = no playItems/play
+        // log lines after this within an idle minute.
         android.util.Log.i(
             "PlayerConnection",
             "clearQueue from=" +
@@ -460,23 +467,23 @@ class PlayerConnection {
         syncFrom(c)
     }
     /**
-     * A recent forward seek that never landed: the target lies beyond the reachable stream region
-     * (OTF-capped host). Used to return to the origin instead of retrying at an unreachable target or
-     * restarting the song from 0.
+     * A recent forward seek that never landed: the target lies beyond the reachable
+     * stream region (OTF-capped host). Used to return to the origin instead of
+     * retrying at an unreachable target or restarting the song from 0.
      */
     private fun isStuckSeek(c: MediaController): Boolean {
         val target = lastSeekTargetMs
         if (target <= 0L) return false
         if (System.currentTimeMillis() - lastSeekAtMs > 30_000L) return false
-
+        // Only forward jumps: restoring a backward seek would undo what the user asked for.
         if (target <= lastSeekOriginMs + 5_000L) return false
         // Still not past the target → the seek never landed.
         return c.currentPosition <= target + 1_000L
     }
 
     fun seekTo(positionMs: Long) {
-        // Remember where we were: if this seek can't be served (target beyond the reachable stream region),
-        // onPlayerError returns here and keeps playing.
+        // Remember where we were: if this seek can't be served (target beyond the
+        // reachable stream region), onPlayerError returns here and keeps playing.
         lastSeekOriginMs = positionMs()
         lastSeekTargetMs = positionMs
         lastSeekAtMs = System.currentTimeMillis()
@@ -487,24 +494,21 @@ class PlayerConnection {
     fun positionMs(): Long = controller?.currentPosition ?: 0L
     fun durationMs(): Long = controller?.duration?.takeIf { it > 0 } ?: 0L
 
+    /** Buffered-ahead position, read live (it changes continuously, unlike the event-driven state). */
+    fun bufferedPositionMs(): Long = controller?.bufferedPosition ?: 0L
+
     companion object {
         const val EXTRA_ARTIST_BROWSE_ID = "doze_artist_browse_id"
         const val EXTRA_ARTIST_NAME = "doze_artist_name"
         const val EXTRA_DURATION_MS = "doze_duration_ms"
 
-        /**
-         * Append radio tracks when this close to the end of the queue.
-         */
+        /** Append radio tracks when this close to the end of the queue. */
         const val RADIO_PREFETCH_DISTANCE = 3
 
-        /**
-         * Max radio tracks appended per fetch (deduped against the queue).
-         */
+        /** Max radio tracks appended per fetch (deduped against the queue). */
         const val RADIO_BATCH = 25
 
-        /**
-         * SongItem -> MediaItem with fake uri = songId (resolver intercepts), metadata for UI/notification.
-         */
+        /** SongItem -> MediaItem with fake uri = songId (resolver intercepts), metadata for UI/notification. */
         fun SongItem.toMediaItem(): MediaItem = MediaItem.Builder()
             .setMediaId(id)
             .setCustomCacheKey(id)
@@ -513,8 +517,9 @@ class PlayerConnection {
                 MediaMetadata.Builder()
                     .setTitle(title)
                     .setArtist(displaySubtitle)
-                    // Rows carry the smallest thumbnail; the notification/lock screen draw the artwork large, so request
-                    // the sharp variant (ArtworkBitmapLoader falls back when a video has no maxresdefault).
+                    // Rows carry the smallest thumbnail; the notification/lock screen draw the
+                    // artwork large, so request the sharp variant (ArtworkBitmapLoader falls
+                    // back when a video has no maxresdefault).
                     .apply {
                         thumbnailUrl?.let { setArtworkUri(Uri.parse(highResArtworkUrl(it) ?: it)) }
                     }

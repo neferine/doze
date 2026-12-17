@@ -7,6 +7,9 @@ plugins {
     id("com.google.devtools.ksp")
 }
 
+// Release signing (friend-tester installer, 2026-12-15): credentials live OUTSIDE the build
+// files in signing/keystore.properties (gitignored, never commit/share). If the file is absent
+// the release build stays unsigned. The same keystore must sign every future update.
 val signingProps = Properties().apply {
     val f = rootProject.file("signing/keystore.properties")
     if (f.exists()) f.inputStream().use { load(it) }
@@ -19,12 +22,12 @@ android {
 
     defaultConfig {
         applicationId = "com.doze.app"
-
         minSdk = 26
         targetSdk = 35
-
-        versionCode = 5
-        versionName = "1.2.0"
+        // 1.3.0: search UI overhaul, seek bar rework, top-anchored messages,
+        // shuffle/repeat removed, in-app updates from GitHub Releases.
+        versionCode = 6
+        versionName = "1.3.0"
     }
 
     signingConfigs {
@@ -59,13 +62,13 @@ android {
 
 dependencies {
     implementation(project(":core"))
-
+    // M2 barebones playback core (Media3; final UI/theme polish in M4)
     implementation("androidx.media3:media3-exoplayer:1.5.1")
     implementation("androidx.media3:media3-session:1.5.1")
     implementation("androidx.media3:media3-extractor:1.5.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
-    // Compose UI (dark-only theme), Room stats, DataStore recents, Coil artwork
+    // M3: Compose UI (dark-only theme), Room stats, DataStore recents, Coil artwork
     val composeBom = platform("androidx.compose:compose-bom:2024.10.01")
     implementation(composeBom)
     implementation("androidx.activity:activity-compose:1.9.3")
@@ -87,4 +90,6 @@ dependencies {
 
     testImplementation(kotlin("test"))
     testImplementation("junit:junit:4.13.2")
+    // Android's org.json is a stub on the JVM test classpath; real impl for parser tests.
+    testImplementation("org.json:json:20240303")
 }

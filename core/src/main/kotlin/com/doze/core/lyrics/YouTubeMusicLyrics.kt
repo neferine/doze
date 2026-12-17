@@ -12,6 +12,17 @@ import kotlinx.serialization.json.put
 
 private val YOUTUBE_ID = Regex("""[A-Za-z0-9_-]{11}""")
 
+/**
+ * Lyrics from YouTube Music's own Lyrics tab for the exact playing video
+ * (the BitChord technique): ask `next` for the song, find the tab named
+ * "Lyrics", then browse its endpoint.
+ *
+ * The web client is answered with the plain description shelf even when the
+ * track has timed lyrics; the mobile client gets `timedLyricsData`, a
+ * line-stamped payload with a start and end per line. Ask as the phone first,
+ * then fall back to whatever the web client has - the plain shelf is still
+ * better than no lyrics, and it is what an untimed track has anyway.
+ */
 internal suspend fun fetchYouTubeMusicLyrics(
     innerTube: InnerTube,
     videoId: String,
@@ -54,9 +65,7 @@ internal suspend fun fetchYouTubeMusicLyrics(
     return null
 }
 
-/**
- * The timed payload, where the track has one: [start, end] per line.
- */
+/** The timed payload, where the track has one: [start, end] per line. */
 internal fun timedLyrics(page: JsonObject): List<LyricLine>? {
     val data = findArray(page, "timedLyricsData") ?: return null
     return data.mapNotNull { element ->
@@ -70,9 +79,7 @@ internal fun timedLyrics(page: JsonObject): List<LyricLine>? {
     }.sortedBy { it.timeMs }.takeIf { it.isNotEmpty() }
 }
 
-/**
- * The untimed description shelf the web client gets.
- */
+/** The untimed description shelf the web client gets. */
 internal fun plainLyrics(page: JsonObject): List<LyricLine>? {
     val shelf = page.objectsNamed("musicDescriptionShelfRenderer").firstOrNull() ?: return null
     val text = shelf["description"]?.youtubeStrings()?.joinToString("").orEmpty().trim()
@@ -101,9 +108,7 @@ internal fun findArray(element: JsonElement, name: String): JsonArray? = when (e
 
 internal fun JsonObject.string(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull
 
-/**
- * Every text a YouTube element carries, in document order.
- */
+/** Every text a YouTube element carries, in document order. */
 internal fun JsonElement.youtubeStrings(): List<String> = when (this) {
     is JsonPrimitive -> contentOrNull?.let(::listOf).orEmpty()
     is JsonArray -> flatMap { it.youtubeStrings() }

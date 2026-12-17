@@ -7,6 +7,12 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
+/**
+ * A1.1 artist-search/artist-page fixtures (live captures 2026-12-15, sanitized: visitorData and
+ * tracking fields stripped): `search-artist-card.json` (query "bad bunny", top artist card) and
+ * `artist-browse.json` (Rick Astley artist page). Proves the main artist card parses as an ARTIST
+ * row and the artist page shelves classify (Top songs/Albums/Singles/Related).
+ */
 class ArtistBrowseTest {
     private val json = Json { ignoreUnknownKeys = true }
 

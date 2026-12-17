@@ -1,51 +1,51 @@
 package com.doze.core
 
+/**
+ * Music-only taxonomy (A1): every catalogue row is classified into exactly one [ItemKind] from the
+ * raw signals the parser captures (watch-endpoint `musicVideoType`, subtitle type label, destination
+ * browseId/pageType, badges). Two gates sit on top:
+ *  - playable: a SONG with a videoId can be played now ([isPlayableSong]);
+ *  - recommendable per surface ([isRecommendableOn]): Home/QuickPicks/Search-All/Radio show Songs
+ *    only; Album/Artist/Playlist catalogue rows appear only in their search tabs
+ *    ([Surface.SEARCH_TAB] + [filterCatalogItems]). MusicVideo/Podcast/Episode/Video/Live/Unknown
+ *    are hidden on every default surface.
+ * Server search-filter params were probed 2026-12-15 and still returned mixed kinds, so the client
+ * classifier remains the gate (see docs/API_INNERTUBE.md, ADR-014). Pure Kotlin; unit-tested.
+ */
 enum class ItemKind { SONG, MUSIC_VIDEO, ALBUM, SINGLE, EP, ARTIST, PLAYLIST, PODCAST, EPISODE, VIDEO, LIVE, UNKNOWN }
 
-/**
- * Surfaces that apply the recommendable allowlist.
- */
+/** Surfaces that apply the recommendable allowlist. */
 enum class Surface { HOME, QUICK_PICKS, SEARCH_ALL, RADIO, SEARCH_TAB }
 
-/**
- * Kinds shown in search catalogue tabs (Songs plus album/artist/playlist rows).
- */
+/** Kinds shown in search catalogue tabs (Songs plus album/artist/playlist rows). */
 val SEARCH_TAB_KINDS: Set<ItemKind> = setOf(
     ItemKind.SONG, ItemKind.ALBUM, ItemKind.SINGLE, ItemKind.EP, ItemKind.ARTIST, ItemKind.PLAYLIST
 )
 
-/**
- * The item's kind: the parser-stored [SongItem.kind] when set, else classified from captured signals.
- */
+/** The item's kind: the parser-stored [SongItem.kind] when set, else classified from captured signals. */
 val SongItem.classifiedKind: ItemKind
     get() = if (kind != ItemKind.UNKNOWN) kind else classifyFromSignals(this)
 
+/** True when the row carries an explicit badge (Settings hide-explicit arrives in A4). */
 val SongItem.isExplicit: Boolean get() = badges.any { it.contains("EXPLICIT", ignoreCase = true) }
 
-/**
- * Playable gate: a classified Song with a videoId. (Videos/podcasts are playable ids too, but not
- * songs.)
- */
+/** Playable gate: a classified Song with a videoId. (Videos/podcasts are playable ids too, but not songs.) */
 val SongItem.isPlayableSong: Boolean get() = classifiedKind == ItemKind.SONG && id.isNotBlank()
 
-/**
- * Recommendable gate for [surface]. Unknown kinds are hidden everywhere by default.
- */
+/** Recommendable gate for [surface]. Unknown kinds are hidden everywhere by default. */
 fun SongItem.isRecommendableOn(surface: Surface): Boolean = when (surface) {
     Surface.HOME, Surface.QUICK_PICKS, Surface.SEARCH_ALL, Surface.RADIO -> classifiedKind == ItemKind.SONG
     Surface.SEARCH_TAB -> classifiedKind in SEARCH_TAB_KINDS
 }
 
-/**
- * Keep only items recommendable on [surface], preserving order.
- */
+/** Keep only items recommendable on [surface], preserving order. */
 fun List<SongItem>.recommendableOn(surface: Surface): List<SongItem> = filter { it.isRecommendableOn(surface) }
 
 /**
- * Classify from raw signals, most specific first: live badges/page types, then `musicVideoType`, then
- * destination page type/browseId prefix, then the subtitle type label, then weak fallbacks
- * (plays/views segments, linked artists). The parser stores signals for real responses; manually built
- * items (Room/DataStore) rely on the label fallback.
+ * Classify from raw signals, most specific first:
+ * live badges/page types, then `musicVideoType`, then destination page type/browseId prefix,
+ * then the subtitle type label, then weak fallbacks (plays/views segments, linked artists).
+ * The parser stores signals for real responses; manually built items (Room/DataStore) rely on the label fallback.
  */
 fun classifyFromSignals(item: SongItem): ItemKind {
     val mv = item.musicVideoType.orEmpty()
@@ -58,6 +58,8 @@ fun classifyFromSignals(item: SongItem): ItemKind {
         page.contains("LIVE") || label == "Live"
     ) return ItemKind.LIVE
 
+    // Album-track signature (A2): album pages list tracks with OMV/UGC watch types but a
+    // fixed-column duration and no byline — those are songs, unlike video rows (views byline).
     if (item.hasFixedColumnDuration && label.isBlank() &&
         !item.subtitle.contains("views", ignoreCase = true) &&
         (mv.contains("_OMV") || mv.contains("UGC"))
@@ -103,8 +105,8 @@ fun classifyFromSignals(item: SongItem): ItemKind {
         "Video" -> return ItemKind.VIDEO
     }
 
-    // Weak fallbacks for rows with no mvType/label: "views" rows are videos, "plays" rows are songs, and a
-    // playable row linking an artist (queue/next items) is treated as a song.
+    // Weak fallbacks for rows with no mvType/label: "views" rows are videos, "plays" rows are songs,
+    // and a playable row linking an artist (queue/next items) is treated as a song.
     val subtitle = item.subtitle
     if (subtitle.contains("views", ignoreCase = true)) return ItemKind.VIDEO
     if (item.isPlayable && subtitle.contains("plays", ignoreCase = true)) return ItemKind.SONG
@@ -118,11 +120,10 @@ private fun albumFamily(label: String): ItemKind = when (label) {
     else -> ItemKind.ALBUM
 }
 
+/** Search filter chips. ALL follows the A1 surface allowlist: Songs only (catalogue rows live in their tabs). */
 enum class SearchFilter { ALL, SONGS, ALBUMS, ARTISTS, PLAYLISTS }
 
-/**
- * Filter catalogue items by [filter] using the classified kind. Pure; unit-tested.
- */
+/** Filter catalogue items by [filter] using the classified kind. Pure; unit-tested. */
 fun filterCatalogItems(items: List<SongItem>, filter: SearchFilter): List<SongItem> = when (filter) {
     SearchFilter.ALL -> items.filter { it.classifiedKind == ItemKind.SONG }
     SearchFilter.SONGS -> items.filter { it.classifiedKind == ItemKind.SONG }

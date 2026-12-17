@@ -52,9 +52,7 @@ import com.doze.core.lyrics.LyricsResult
 import kotlinx.coroutines.delay
 import kotlin.math.abs
 
-/**
- * What the player's lyric area is showing right now.
- */
+/** What the player's lyric area is showing right now. */
 internal sealed interface LyricsUiState {
     data object Loading : LyricsUiState
     data object NotFound : LyricsUiState
@@ -62,8 +60,11 @@ internal sealed interface LyricsUiState {
 }
 
 /**
- * Load lyrics for [song] once lyrics are actually wanted ([enabled]), reloading whenever the track
- * changes or [retryKey] is bumped by a "Try again". Nothing is fetched while the panel is closed.
+ * Load lyrics for [song] once lyrics are actually wanted ([enabled]),
+ * reloading whenever the track changes or [retryKey] is bumped by a "Try
+ * again". Nothing is fetched while the panel is closed. The repository caches
+ * answers per recording, so reopening the same song is instant; a retry
+ * evicts the cached miss first.
  */
 @Composable
 internal fun rememberLyricsState(
@@ -97,6 +98,10 @@ internal fun rememberLyricsState(
 
 /**
  * Playback position at frame rate, for the lyric sweep.
+ *
+ * Polls the controller every 250 ms and interpolates with the wall clock in
+ * between, so the highlight moves every frame without a binder call per
+ * frame. Jumps (seeks, skips) are corrected by the next poll.
  */
 @Composable
 internal fun rememberSmoothPosition(connection: PlayerConnection, active: Boolean): Long {
@@ -111,8 +116,8 @@ internal fun rememberSmoothPosition(connection: PlayerConnection, active: Boolea
         var playing = connection.isPlaying
         var polledAt = SystemClock.elapsedRealtime()
         while (true) {
-            // Frames while playing (smooth sweep); a slow tick while paused, so a paused player doesn't wake the
-            // choreographer every frame.
+            // Frames while playing (smooth sweep); a slow tick while paused,
+            // so a paused player doesn't wake the choreographer every frame.
             if (playing) withFrameNanos { } else delay(250)
             val now = SystemClock.elapsedRealtime()
             if (now - polledAt >= 250) {
@@ -129,8 +134,9 @@ internal fun rememberSmoothPosition(connection: PlayerConnection, active: Boolea
 }
 
 /**
- * The lyric area. Timed lyrics scroll themselves, keep the sung line centred and light it word by word
- * where the provider timed words; a tap on a line seeks to it.
+ * The lyric area. Timed lyrics scroll themselves, keep the sung line centred
+ * and light it word by word where the provider timed words; a tap on a line
+ * seeks to it. Plain-text lyrics stay manually scrollable.
  */
 @Composable
 internal fun LyricsPanel(
@@ -200,9 +206,9 @@ private fun SyncedLyrics(
     var follow by remember { mutableStateOf(true) }
     val dragged by listState.interactionSource.collectIsDraggedAsState()
 
-    // A manual drag pauses auto-centering; it comes back shortly after the finger (and the fling it
-    // started) is done. Programmatic scrolls never count as manual, so the panel's own centering can't
-    // switch it off.
+    // A manual drag pauses auto-centering; it comes back shortly after the
+    // finger (and the fling it started) is done. Programmatic scrolls never
+    // count as manual, so the panel's own centering can't switch it off.
     LaunchedEffect(dragged) {
         if (dragged) {
             follow = false
@@ -212,8 +218,8 @@ private fun SyncedLyrics(
         }
     }
 
-    // Auto-sync the view to the song: the line being sung is always the one held in the middle of the
-    // panel.
+    // Auto-sync the view to the song: the line being sung is always the one
+    // held in the middle of the panel.
     LaunchedEffect(activeIndex, follow) {
         if (!follow || activeIndex < 0) return@LaunchedEffect
         if (listState.layoutInfo.visibleItemsInfo.none { it.index == activeIndex }) {
@@ -223,8 +229,8 @@ private fun SyncedLyrics(
     }
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-        // Half the viewport of padding on both ends lets the first and last lines reach the middle; the exact
-        // centering is done after layout.
+        // Half the viewport of padding on both ends lets the first and last
+        // lines reach the middle; the exact centering is done after layout.
         val centerPad = maxHeight / 2
         LazyColumn(
             state = listState,
@@ -245,9 +251,9 @@ private fun SyncedLyrics(
 }
 
 /**
- * Scrolls [index] so its middle sits exactly on the viewport's middle. Measured from the real layout,
- * because lines differ in height (wrapping, font size) and a fixed offset would only ever be
- * approximately centred.
+ * Scrolls [index] so its middle sits exactly on the viewport's middle.
+ * Measured from the real layout, because lines differ in height (wrapping,
+ * font size) and a fixed offset would only ever be approximately centred.
  */
 private suspend fun centerItem(state: LazyListState, index: Int) {
     repeat(2) {
@@ -335,16 +341,15 @@ private fun PlainLyrics(result: LyricsResult, modifier: Modifier = Modifier) {
     }
 }
 
-/**
- * Last line whose stamp has passed, or -1 before the first one.
- */
+/** Last line whose stamp has passed, or -1 before the first one. */
 private fun List<LyricLine>.activeIndexAt(positionMs: Long): Int =
     indexOfLast { it.timeMs <= positionMs }
 
 /**
- * The active line with its words lit as they are sung: sung words full white, the word being sung now
- * ramping up, the rest dimmed. Character spans are walked from where the previous word ended, so a
- * repeated word lines up with its own occurrence.
+ * The active line with its words lit as they are sung: sung words full white,
+ * the word being sung now ramping up, the rest dimmed. Character spans are
+ * walked from where the previous word ended, so a repeated word lines up
+ * with its own occurrence.
  */
 private fun LyricLine.highlightedAt(positionMs: Long): AnnotatedString = buildAnnotatedString {
     if (words.isEmpty()) {
