@@ -1,7 +1,9 @@
 package com.doze.app.playback
 
+import android.content.Context
 import android.net.Uri
 import androidx.media3.common.C
+import androidx.media3.datasource.ContentDataSource
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultHttpDataSource
@@ -22,17 +24,18 @@ import java.io.IOException
  * transparently; seeks reopen at the target position with a fresh window.
  */
 class ResolvingDataSource(
+    private val context: Context,
     private val upstreamFactory: DefaultHttpDataSource.Factory,
     private val resolver: StreamResolver,
-    /** Downloaded audio file for a song id, if any: served locally instead of streaming. */
-    private val localFileProvider: (String) -> java.io.File? = { null },
+    /** Downloaded copy for a song id, if any: served locally instead of streaming. */
+    private val localSourceProvider: (String) -> LocalAudioSource? = { null },
 ) : HttpDataSource {
 
     private val requestProperties = mutableMapOf<String, String>()
     private val transferListeners = mutableListOf<TransferListener>()
     private var windowSource: DataSource? = null
     private var httpSource: HttpDataSource? = null
-    private var localFile: java.io.File? = null
+    private var localSource: LocalAudioSource? = null
     private var streamUrl: Uri? = null
     private var currentSongId: String? = null
     private var currentItag: Int = 0
@@ -57,13 +60,17 @@ class ResolvingDataSource(
         } else {
             val songId = uri.toString()
             currentSongId = songId
-            val local = localFileProvider(songId)
+            val local = localSourceProvider(songId)
             if (local != null) {
-                // A5: downloaded - play straight from disk (works offline).
-                localFile = local
-                streamUrl = Uri.fromFile(local)
+                // Downloaded - play straight from disk/backup folder (works offline).
+                localSource = local
+                streamUrl = local.uri
                 position = dataSpec.position
-                limit = local.length()
+                limit = when {
+                    dataSpec.length != UNSET_LONG -> dataSpec.position + dataSpec.length
+                    local is LocalAudioSource.FileSource -> local.file.length()
+                    else -> UNSET_LONG
+                }
                 openLocal(dataSpec)
                 return if (limit == UNSET_LONG) UNSET_LONG else limit - dataSpec.position
             }
@@ -89,16 +96,19 @@ class ResolvingDataSource(
         }
     }
 
-    /** Open the downloaded file at [position] (synchronous local read, no windows). */
+    /** Open the downloaded copy at [position] (synchronous local read, no windows). */
     private fun openLocal(template: DataSpec) {
-        val file = localFile ?: throw IOException("No local file for this song.")
-        val source = FileDataSource()
+        val local = localSource ?: throw IOException("No local copy for this song.")
+        val source: DataSource = when (local) {
+            is LocalAudioSource.FileSource -> FileDataSource()
+            is LocalAudioSource.UriSource -> ContentDataSource(context)
+        }
         windowSource = source
         httpSource = null
         transferListeners.forEach { source.addTransferListener(it) }
         val length = if (limit == UNSET_LONG) UNSET_LONG else limit - position
         val spec = DataSpec.Builder()
-            .setUri(Uri.fromFile(file))
+            .setUri(local.uri)
             .setPosition(position)
             .apply { if (length != UNSET_LONG) setLength(length) }
             .build()
@@ -233,8 +243,8 @@ class ResolvingDataSource(
     }
 
     private fun openNextWindow(): Boolean {
-        if (localFile != null) {
-            openLocal(DataSpec.Builder().setUri(Uri.fromFile(localFile)).build())
+        if (localSource != null) {
+            openLocal(DataSpec.Builder().setUri(localSource!!.uri).build())
             return true
         }
         // Template is only used for its headers/keys; position/uri/length are overwritten.
@@ -247,7 +257,7 @@ class ResolvingDataSource(
         runCatching { windowSource?.close() }
         windowSource = null
         httpSource = null
-        localFile = null
+        localSource = null
     }
 
     /**
@@ -302,9 +312,10 @@ class ResolvingDataSource(
 
 /** Factory creating [ResolvingDataSource]s over Media3's DefaultHttpDataSource. */
 class ResolvingDataSourceFactory(
+    private val context: Context,
     private val resolver: StreamResolver,
-    /** Downloaded audio file for a song id, if any (served locally instead of streaming). */
-    private val localFileProvider: (String) -> java.io.File? = { null },
+    /** Downloaded copy for a song id, if any (served locally instead of streaming). */
+    private val localSourceProvider: (String) -> LocalAudioSource? = { null },
 ) : HttpDataSource.Factory {
     private var defaultRequestProperties: Map<String, String> = emptyMap()
 
@@ -320,6 +331,6 @@ class ResolvingDataSourceFactory(
             .setUserAgent("Doze/0.3.0 (Android; Media3)")
             .setAllowCrossProtocolRedirects(true)
             .setDefaultRequestProperties(defaultRequestProperties)
-        return ResolvingDataSource(upstreamFactory, resolver, localFileProvider)
+        return ResolvingDataSource(context, upstreamFactory, resolver, localSourceProvider)
     }
 }

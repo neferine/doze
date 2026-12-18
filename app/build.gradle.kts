@@ -24,10 +24,10 @@ android {
         applicationId = "com.doze.app"
         minSdk = 26
         targetSdk = 35
-        // 1.5.0: dense Home redesign - tile grid, Daily Mix rows, compact shelves,
-        // mood chips; one owner per song and artist across the page.
-        versionCode = 8
-        versionName = "1.5.0"
+        // 1.6.0: persistent user data - SAF backup/restore of library + settings,
+        // downloads kept in the same folder, Auto Backup rules.
+        versionCode = 9
+        versionName = "1.6.0"
     }
 
     signingConfigs {
@@ -82,6 +82,7 @@ dependencies {
     implementation("androidx.room:room-ktx:2.6.1")
     ksp("androidx.room:room-compiler:2.6.1")
     implementation("androidx.datastore:datastore-preferences:1.1.1")
+    implementation("androidx.documentfile:documentfile:1.0.1")
     implementation("io.coil-kt:coil-compose:2.7.0")
 
     // Compose previews in Android Studio (design-time only; tooling itself is debug-only).

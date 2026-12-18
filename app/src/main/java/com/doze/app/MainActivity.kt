@@ -33,7 +33,7 @@ class MainActivity : ComponentActivity() {
         // QA-05: no cold-start permission dialog. The notification permission is
         // asked once, at first playback (when its purpose is obvious), and the
         // Settings row is the path back after a denial.
-        container = AppContainer(applicationContext)
+        container = AppContainer.get(applicationContext)
         connectivity = ConnectivityMonitor(applicationContext).also { it.start() }
         playerConnection = PlayerConnection().also { connection ->
             connection.onFirstPlayRequest = { requestNotificationPermissionOnce() }
@@ -53,6 +53,12 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onStop() {
+        // Mirror the latest library/preferences before the app leaves the screen.
+        if (::container.isInitialized) container.persistence.requestImmediateFlush()
+        super.onStop()
     }
 
     override fun onDestroy() {

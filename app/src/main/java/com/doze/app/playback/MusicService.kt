@@ -76,7 +76,7 @@ class MusicService : MediaLibraryService() {
 
     override fun onCreate() {
         super.onCreate()
-        container = AppContainer(applicationContext)
+        container = AppContainer.get(applicationContext)
         val resolver = StreamResolver(
             qualityProvider = { container.audioQuality() },
         )
@@ -88,7 +88,9 @@ class MusicService : MediaLibraryService() {
             .setCache(PlayerCacheHolder.get(this))
             // A5: downloaded songs are served from disk (offline) ahead of any streaming.
             .setUpstreamDataSourceFactory(
-                ResolvingDataSourceFactory(resolver) { songId -> Downloader.localFile(this, songId) }
+                ResolvingDataSourceFactory(this, resolver) { songId ->
+                    container.downloader.localSource(songId)
+                }
             )
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
         // Bigger AudioTrack buffer (750ms of audio): the default (~250ms) pops when the
@@ -352,6 +354,8 @@ class MusicService : MediaLibraryService() {
                 }
                 Log.i(TAG, "Logged play event: $songId (${total}ms)")
             }
+            // The persistent mirror must include the last session of a dying service.
+            if (destroying) runCatching { container.persistence.flushNow() }
         }
     }
 

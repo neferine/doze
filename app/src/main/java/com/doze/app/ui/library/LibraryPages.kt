@@ -313,7 +313,8 @@ private fun DownloadsPage(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
             ) {
                 Text(
-                    text = "${items.size} songs · ${formatBytes(state.downloads.sumOf { it.bytes })}",
+                    text = (if (items.size == 1) "1 song" else "${items.size} songs") +
+                        " · ${formatBytes(state.downloads.sumOf { it.bytes })}",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f),

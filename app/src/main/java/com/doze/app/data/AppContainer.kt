@@ -1,6 +1,8 @@
 package com.doze.app.data
 
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -13,9 +15,15 @@ import com.doze.core.ItemKind
 import com.doze.core.SongItem
 import com.doze.core.YouTube
 import com.doze.core.classifiedKind
+import com.doze.app.data.persistence.PendingRestore
+import com.doze.app.data.persistence.PersistenceCoordinator
+import com.doze.app.data.persistence.RestoreOutcome
+import com.doze.app.data.persistence.RoomSnapshotter
+import com.doze.app.data.persistence.SafUserDataStore
 import kotlinx.coroutines.flow.first
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "doze_prefs")
 
@@ -24,6 +32,18 @@ private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(na
  * the innertube facade, and tiny DataStore-backed local stores (recent searches in M3).
  */
 class AppContainer(private val appContext: Context) {
+    companion object {
+        @Volatile private var shared: AppContainer? = null
+
+        /** One container per process: the UI and the playback service share it. */
+        fun get(context: Context): AppContainer = shared ?: synchronized(this) {
+            shared ?: AppContainer(context.applicationContext).also { shared = it }
+        }
+
+        private const val MAX_MIRRORED_PREFS_CHARS = 4 * 1024 * 1024
+        private const val MAX_MIRRORED_VALUE_CHARS = 2_000_000
+    }
+
     val database: DozeDatabase by lazy { DozeDatabase.get(appContext) }
     val playEventDao: PlayEventDao by lazy { database.playEventDao() }
     val likeDao: LikeDao by lazy { database.likeDao() }
@@ -36,6 +56,53 @@ class AppContainer(private val appContext: Context) {
     val likedAlbumDao: LikedAlbumDao by lazy { database.likedAlbumDao() }
     val libraryRepository: LibraryRepository by lazy { LibraryRepository(database) }
     val youTube: YouTube by lazy { YouTube() }
+
+    // ---- Persistent mirror (user-chosen SAF folder, survives uninstall) ----
+
+    private val backupTreeUriKey = stringPreferencesKey("backup_tree_uri")
+
+    /** SAF folder the user picked for the on-device mirror; null until configured. */
+    suspend fun backupTreeUri(): Uri? =
+        appContext.dataStore.data.first()[backupTreeUriKey]?.let { Uri.parse(it) }
+
+    /**
+     * Persist the folder choice and its URI grant. The grant is per install -
+     * after a reinstall the user picks the same folder again, one tap.
+     */
+    suspend fun setBackupFolder(uri: Uri): Boolean {
+        val persisted = runCatching {
+            appContext.contentResolver.takePersistableUriPermission(
+                uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+            )
+            true
+        }.getOrDefault(false)
+        if (!persisted) return false
+        appContext.dataStore.edit { it[backupTreeUriKey] = uri.toString() }
+        return true
+    }
+
+    /** Mirror into the chosen folder. No-op until a folder is configured. */
+    val safUserDataStore: SafUserDataStore by lazy {
+        SafUserDataStore(appContext) { backupTreeUri() }
+    }
+
+    val roomSnapshotter: RoomSnapshotter by lazy {
+        RoomSnapshotter(appContext, safUserDataStore)
+    }
+
+    /** Debounced snapshots of the Room DB + preferences into the backup folder. */
+    val persistence: PersistenceCoordinator by lazy {
+        PersistenceCoordinator(
+            snapshotter = roomSnapshotter,
+            currentDatabaseVersion = DozeDatabase.CURRENT_VERSION,
+            preferencesExport = { exportUserPreferences() },
+        ).also { it.attach(database) }
+    }
+
+    /** Validate the configured folder and stage a restore for the next app start. */
+    suspend fun stageRestoreFromBackupFolder(): RestoreOutcome =
+        roomSnapshotter.stageRestore(DozeDatabase.CURRENT_VERSION)
 
     /** Imports a playlist from a pasted Spotify/Deezer/YouTube Music link. */
     val playlistImporter: PlaylistImporter by lazy { PlaylistImporter(youTube) }
@@ -50,7 +117,7 @@ class AppContainer(private val appContext: Context) {
         )
     }
 
-    /** A5 downloads: own resolver instance is fine - StreamResolver caches are process-wide. */
+    /** A5 downloads: files live in the SAF backup folder so they survive uninstall. */
     val downloader: com.doze.app.playback.Downloader by lazy {
         com.doze.app.playback.Downloader(
             appContext,
@@ -58,6 +125,7 @@ class AppContainer(private val appContext: Context) {
                 qualityProvider = { audioQuality() },
             ),
             database,
+            safUserDataStore,
         )
     }
 
@@ -265,6 +333,15 @@ class AppContainer(private val appContext: Context) {
 
     private val lastUpdateCheckKey = longPreferencesKey("last_update_check_ms")
     private val dismissedUpdateVersionKey = stringPreferencesKey("dismissed_update_version")
+    private val lastSeenVersionKey = stringPreferencesKey("last_seen_version")
+
+    /** Version whose "What's new" was already shown (null on a fresh install). */
+    suspend fun lastSeenVersion(): String? =
+        appContext.dataStore.data.first()[lastSeenVersionKey]
+
+    suspend fun setLastSeenVersion(version: String) {
+        appContext.dataStore.edit { it[lastSeenVersionKey] = version }
+    }
 
     /** Minimum gap between automatic release checks (6 hours). */
     private val updateCheckIntervalMs = 6 * 60 * 60 * 1000L
@@ -285,5 +362,66 @@ class AppContainer(private val appContext: Context) {
 
     suspend fun setDismissedUpdateVersion(version: String) {
         appContext.dataStore.edit { it[dismissedUpdateVersionKey] = version }
+    }
+
+    // ---- Preference mirror (allow-list only) ----
+    // Only user-facing preferences are mirrored into Android/media. Anything
+    // install-specific (notification permission bookkeeping, update check
+    // timestamps) stays private on purpose.
+
+    private fun mirroredStringKeys() = listOf(
+        audioQualityKey, recentSearchesKey, previousSongsKey, queueKey,
+    )
+
+    private fun mirroredBooleanKeys() = listOf(
+        keepPlayingKey, checkUpdatesAtLaunchKey, onboardedKey,
+    )
+
+    /** JSON object with the allow-listed preference values, for the mirror file. */
+    suspend fun exportUserPreferences(): String {
+        val prefs = appContext.dataStore.data.first()
+        val root = JSONObject()
+        mirroredStringKeys().forEach { key -> prefs[key]?.let { root.put(key.name, it) } }
+        mirroredBooleanKeys().forEach { key -> prefs[key]?.let { root.put(key.name, it) } }
+        return root.toString()
+    }
+
+    /**
+     * Import a mirrored preferences file. Treated as untrusted input: unknown
+     * keys are ignored, values are size-capped and typed values are validated.
+     */
+    suspend fun importUserPreferences(raw: String) {
+        if (raw.isBlank() || raw.length > MAX_MIRRORED_PREFS_CHARS) return
+        val root = runCatching { JSONObject(raw) }.getOrNull() ?: return
+        appContext.dataStore.edit { prefs ->
+            mirroredStringKeys().forEach { key ->
+                val value = (root.opt(key.name) as? String)
+                    ?.takeIf { it.length <= MAX_MIRRORED_VALUE_CHARS }
+                    ?: return@forEach
+                if (key == audioQualityKey &&
+                    runCatching { AudioQuality.valueOf(value) }.isFailure
+                ) return@forEach
+                prefs[key] = value
+            }
+            mirroredBooleanKeys().forEach { key ->
+                if (root.has(key.name)) prefs[key] = root.optBoolean(key.name)
+            }
+        }
+    }
+
+    /**
+     * After a reinstall, bring back preferences only when this install has no
+     * profile yet - never overwrite a profile that already exists.
+     */
+    /**
+     * Apply preferences staged by a backup restore. Runs before the onboarding
+     * boundary is read so a returning user skips onboarding.
+     */
+    suspend fun applyPendingRestorePreferences() {
+        if (!PendingRestore.hasPreferences(appContext)) return
+        val file = File(appContext.filesDir, PendingRestore.PREFS_NAME)
+        val raw = runCatching { file.readText() }.getOrNull()
+        if (raw != null) importUserPreferences(raw)
+        file.delete()
     }
 }

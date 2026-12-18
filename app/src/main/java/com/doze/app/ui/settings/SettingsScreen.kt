@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -37,6 +38,8 @@ import coil.Coil
 import coil.ImageLoader
 import com.doze.app.BuildConfig
 import com.doze.app.data.AppContainer
+import com.doze.app.data.persistence.RestoreOutcome
+import com.doze.app.data.persistence.backupFolderPickerUri
 import com.doze.app.playback.StreamResolver
 import com.doze.app.ui.components.BackButton
 import com.doze.app.ui.components.ConfirmDialog
@@ -69,12 +72,79 @@ fun SettingsScreen(
     var cacheBytes by remember { mutableLongStateOf(-1L) }
     var keepPlaying by remember { mutableStateOf(false) }
     var checkUpdates by remember { mutableStateOf(true) }
+    var mirrorAvailable by remember { mutableStateOf<Boolean?>(null) }
+    var backupFolderName by remember { mutableStateOf<String?>(null) }
+    var backupFolderUri by remember { mutableStateOf<android.net.Uri?>(null) }
+    var pendingOldFolder by remember { mutableStateOf<android.net.Uri?>(null) }
+    var oldFolderName by remember { mutableStateOf<String?>(null) }
+    var pickForRestore by remember { mutableStateOf(false) }
+    var pendingRestoreConfirm by remember { mutableStateOf(false) }
+    var restoreBackupDate by remember { mutableStateOf<String?>(null) }
+    var restoreStatus by remember { mutableStateOf<String?>(null) }
+    var showBackupSheet by remember { mutableStateOf(false) }
+    var showWhatsNewSheet by remember { mutableStateOf(false) }
+    var mirrorBytes by remember { mutableLongStateOf(-1L) }
     var showClearCache by remember { mutableStateOf(false) }
     var showClearHistory by remember { mutableStateOf(false) }
+    var showDeleteMirror by remember { mutableStateOf(false) }
     var showQualitySheet by remember { mutableStateOf(false) }
     val qualitySheetState = androidx.compose.material3.rememberModalBottomSheetState(
         skipPartiallyExpanded = true
     )
+    val backupSheetState = androidx.compose.material3.rememberModalBottomSheetState(
+        skipPartiallyExpanded = true
+    )
+    val whatsNewSheetState = androidx.compose.material3.rememberModalBottomSheetState(
+        skipPartiallyExpanded = true
+    )
+    val folderLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) scope.launch {
+            val previous = container.backupTreeUri()
+            if (!container.setBackupFolder(uri)) {
+                restoreStatus = "Couldn't access that folder."
+                return@launch
+            }
+            backupFolderUri = uri
+            backupFolderName = container.safUserDataStore.treeName()
+            if (pickForRestore) {
+                pickForRestore = false
+                restoreStatus = null
+                when (container.stageRestoreFromBackupFolder()) {
+                    RestoreOutcome.Restored -> {
+                        restoreBackupDate = withContext(Dispatchers.IO) {
+                            container.safUserDataStore.manifests().firstOrNull()?.createdAtMs
+                        }?.let {
+                            java.text.DateFormat.getDateTimeInstance()
+                                .format(java.util.Date(it))
+                        }
+                        pendingRestoreConfirm = true
+                    }
+                    RestoreOutcome.RefusedNewerSchema ->
+                        restoreStatus = "That backup is from a newer Doze version."
+                    RestoreOutcome.Unavailable ->
+                        restoreStatus = "That folder isn't accessible right now."
+                    RestoreOutcome.NothingToRestore ->
+                        restoreStatus = "No Doze backup found in that folder."
+                }
+                return@launch
+            }
+            // Snapshot into the new folder right away.
+            container.persistence.requestImmediateFlush()
+            mirrorBytes = withContext(Dispatchers.IO) {
+                container.safUserDataStore.totalSizeBytes()
+            }
+            // The old folder keeps its copy - offer to remove the duplicate.
+            if (previous != null && previous != uri) {
+                oldFolderName = withContext(Dispatchers.IO) {
+                    com.doze.app.data.persistence.SafUserDataStore(context) { previous }
+                        .treeName()
+                }
+                pendingOldFolder = previous
+            }
+        }
+    }
 
     suspend fun loadCacheSize(): Long = withContext(Dispatchers.IO) {
         // Disk cache on disk (memory cache is process-bound and not counted here).
@@ -87,6 +157,12 @@ fun SettingsScreen(
         cacheBytes = loadCacheSize()
         keepPlaying = container.keepPlayingAfterClose()
         checkUpdates = container.checkUpdatesAtLaunch()
+        withContext(Dispatchers.IO) {
+            mirrorAvailable = container.safUserDataStore.isAvailable()
+            mirrorBytes = container.safUserDataStore.totalSizeBytes()
+        }
+        backupFolderName = container.safUserDataStore.treeName()
+        backupFolderUri = container.backupTreeUri()
     }
 
     Column(
@@ -156,6 +232,20 @@ fun SettingsScreen(
             }
         }
 
+        // ---- Your data
+        SectionLabel("Your data")
+        NavRow(
+            title = "Backup & restore",
+            subtitle = when {
+                restoreStatus != null -> restoreStatus.orEmpty()
+                backupFolderName != null && mirrorBytes >= 0 ->
+                    "$backupFolderName - ${formatBytes(mirrorBytes)} - tap to manage"
+                backupFolderName != null -> "$backupFolderName - tap to manage"
+                else -> "Save your library outside the app so a reinstall keeps it"
+            },
+            onClick = { showBackupSheet = true },
+        )
+
         // ---- App
         SectionLabel("App")
         ToggleRow(
@@ -172,6 +262,12 @@ fun SettingsScreen(
             title = "Check for updates now",
             subtitle = "Looks for a newer version and offers to install it",
             onClick = onCheckForUpdates,
+        )
+        RowDivider()
+        NavRow(
+            title = "What's new",
+            subtitle = "Release notes for every version",
+            onClick = { showWhatsNewSheet = true },
         )
 
         // ---- About
@@ -210,6 +306,109 @@ fun SettingsScreen(
         }
     }
 
+    if (showBackupSheet) {
+        androidx.compose.material3.ModalBottomSheet(
+            onDismissRequest = { showBackupSheet = false },
+            sheetState = backupSheetState,
+        ) {
+            Column(
+                Modifier.fillMaxWidth()
+                    .padding(start = 20.dp, end = 20.dp, bottom = 24.dp)
+            ) {
+                Text("Backup & restore", style = MaterialTheme.typography.titleLarge)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = when {
+                        backupFolderName == null -> "No backup folder chosen yet"
+                        mirrorAvailable == false ->
+                            "$backupFolderName - not accessible right now"
+                        else -> "$backupFolderName - ${formatBytes(mirrorBytes.coerceAtLeast(0))}"
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(8.dp))
+                OptionRow(
+                    title = if (backupFolderUri != null) "Change backup folder"
+                    else "Choose backup folder",
+                    subtitle = "Doze keeps a copy of your library there",
+                    selected = false,
+                    onClick = {
+                        showBackupSheet = false
+                        folderLauncher.launch(backupFolderPickerUri())
+                    },
+                )
+                OptionRow(
+                    title = "Restore from backup folder",
+                    subtitle = restoreStatus
+                        ?: "Replaces the current library with one saved earlier",
+                    selected = false,
+                    onClick = {
+                        showBackupSheet = false
+                        pickForRestore = true
+                        restoreStatus = null
+                        folderLauncher.launch(backupFolderPickerUri())
+                    },
+                )
+                OptionRow(
+                    title = "Delete backup contents",
+                    subtitle = "Keeps the folder; removes the saved copy",
+                    selected = false,
+                    onClick = {
+                        showBackupSheet = false
+                        showDeleteMirror = true
+                    },
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "Nothing is uploaded - backups stay on this device.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+
+    if (showWhatsNewSheet) {
+        androidx.compose.material3.ModalBottomSheet(
+            onDismissRequest = { showWhatsNewSheet = false },
+            sheetState = whatsNewSheetState,
+        ) {
+            Column(
+                Modifier.fillMaxWidth()
+                    .padding(start = 20.dp, end = 20.dp, bottom = 24.dp)
+            ) {
+                Text("What's new", style = MaterialTheme.typography.titleLarge)
+                Spacer(Modifier.height(8.dp))
+                Column(
+                    Modifier.heightIn(max = 460.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    com.doze.app.updater.ReleaseNotes.entries.forEach { note ->
+                        Text(
+                            text = "Doze ${note.version}",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        Text(
+                            text = note.title,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        note.items.forEach { item ->
+                            Text(
+                                text = "- $item",
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.padding(top = 4.dp),
+                            )
+                        }
+                        Spacer(Modifier.height(16.dp))
+                    }
+                }
+            }
+        }
+    }
+
     if (showClearCache) {
         ConfirmDialog(
             title = "Clear cache?",
@@ -228,6 +427,62 @@ fun SettingsScreen(
                         com.doze.app.playback.PlayerCacheHolder.evictAll()
                     }
                     cacheBytes = loadCacheSize()
+                }
+            },
+        )
+    }
+    if (pendingRestoreConfirm) {
+        ConfirmDialog(
+            title = "Restore this backup?",
+            message = (restoreBackupDate?.let { "Backup from $it. " } ?: "") +
+                "Your current library is replaced and Doze restarts to apply it.",
+            confirmLabel = "Restore",
+            onDismiss = {
+                pendingRestoreConfirm = false
+                scope.launch {
+                    withContext(Dispatchers.IO) {
+                        com.doze.app.data.persistence.PendingRestore.discard(context)
+                    }
+                }
+            },
+            onConfirm = {
+                pendingRestoreConfirm = false
+                (context as? android.app.Activity)?.finishAffinity()
+                android.os.Process.killProcess(android.os.Process.myPid())
+            },
+        )
+    }
+    pendingOldFolder?.let { oldUri ->
+        ConfirmDialog(
+            title = "Delete the old backup?",
+            message = "Your library now backs up to the new folder. The copy in " +
+                "${oldFolderName ?: "the previous folder"} is no longer used.",
+            confirmLabel = "Delete",
+            onDismiss = { pendingOldFolder = null },
+            onConfirm = {
+                pendingOldFolder = null
+                scope.launch {
+                    withContext(Dispatchers.IO) {
+                        com.doze.app.data.persistence.SafUserDataStore(context) { oldUri }
+                            .deleteAll()
+                    }
+                }
+            },
+        )
+    }
+    if (showDeleteMirror) {
+        ConfirmDialog(
+            title = "Delete backup contents?",
+            message = "The copy in your backup folder is removed. Your current library stays, " +
+                "but a reinstall would no longer restore it.",
+            onDismiss = { showDeleteMirror = false },
+            onConfirm = {
+                showDeleteMirror = false
+                scope.launch {
+                    withContext(Dispatchers.IO) {
+                        container.safUserDataStore.deleteAll()
+                    }
+                    mirrorBytes = 0
                 }
             },
         )

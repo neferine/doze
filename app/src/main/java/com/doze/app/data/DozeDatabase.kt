@@ -17,6 +17,8 @@ import androidx.room.Upsert
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
+import com.doze.app.data.persistence.PendingRestore
+import com.doze.app.data.persistence.RoomSnapshotter
 
 /** One logged play (>= 30 seconds, see MusicService stats listener). */
 @Entity(tableName = "play_events")
@@ -438,6 +440,9 @@ interface DownloadDao {
     @Query("SELECT * FROM downloads WHERE songId = :songId")
     suspend fun byId(songId: String): DownloadEntity?
 
+    @Query("SELECT * FROM downloads")
+    suspend fun all(): List<DownloadEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(entity: DownloadEntity)
 
@@ -639,13 +644,25 @@ abstract class DozeDatabase : RoomDatabase() {
     abstract fun likedAlbumDao(): LikedAlbumDao
 
     companion object {
+        /** Schema version; keep in sync with @Database(version = ...). */
+        const val CURRENT_VERSION = 5
+
         @Volatile private var instance: DozeDatabase? = null
 
         /** Process-wide singleton (manual DI, no Hilt). */
         fun get(context: Context): DozeDatabase = instance ?: synchronized(this) {
-            instance ?: Room.databaseBuilder(
-                context.applicationContext, DozeDatabase::class.java, "doze.db"
-            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5).build().also { instance = it }
+            instance ?: run {
+                val appContext = context.applicationContext
+                // A restore the user explicitly staged (backup folder picked) is
+                // installed before Room opens; no-op otherwise. Auto Backup restores
+                // arrive here as a normal existing database and are left alone.
+                PendingRestore.applyDatabase(appContext)
+                Room.databaseBuilder(
+                    appContext, DozeDatabase::class.java, RoomSnapshotter.DB_NAME
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                    .build()
+                    .also { instance = it }
+            }
         }
     }
 }

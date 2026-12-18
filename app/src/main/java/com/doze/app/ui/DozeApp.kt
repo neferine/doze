@@ -76,6 +76,11 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.doze.app.data.AppContainer
+import com.doze.app.data.persistence.RestoreOutcome
+import com.doze.app.data.persistence.backupFolderPickerUri
+import com.doze.app.BuildConfig
+import com.doze.app.updater.ReleaseNote
+import com.doze.app.updater.ReleaseNotes
 import com.doze.app.playback.PlayerConnection
 import com.doze.app.ui.album.AlbumScreen
 import com.doze.app.ui.artist.ArtistScreen
@@ -103,6 +108,7 @@ import com.doze.app.ui.search.SearchOverlay
 import com.doze.app.ui.search.SearchViewModel
 import com.doze.app.ui.settings.SettingsScreen
 import com.doze.app.ui.updater.UpdateDialog
+import com.doze.app.ui.updater.WhatsNewDialog
 import com.doze.app.updater.UpdateChecker
 import com.doze.app.updater.UpdateInfo
 import com.doze.app.updater.UpdateManager
@@ -214,20 +220,78 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
         }
     }
     LaunchedEffect(Unit) {
+        // Preferences staged by a backup restore must land before the first-launch boundary.
+        container.applyPendingRestorePreferences()
         onboarded = container.onboarded()
+    }
+    var restoreMessage by remember { mutableStateOf<String?>(null) }
+    var restoreInProgress by remember { mutableStateOf(false) }
+    val restoreFolderLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            restoreInProgress = true
+            restoreMessage = null
+            if (!container.setBackupFolder(uri)) {
+                restoreMessage = "Couldn't access that folder."
+                restoreInProgress = false
+                return@launch
+            }
+            when (container.stageRestoreFromBackupFolder()) {
+                RestoreOutcome.Restored -> {
+                    // The database is staged for the next process start, because
+                    // Room may already be open in this one - so the process must
+                    // actually die, not just the activity.
+                    restoreMessage = "Backup found. Closing Doze - reopen it to finish restoring."
+                    delay(1800)
+                    (context as? android.app.Activity)?.finishAffinity()
+                    android.os.Process.killProcess(android.os.Process.myPid())
+                }
+                RestoreOutcome.RefusedNewerSchema ->
+                    restoreMessage = "That backup is from a newer Doze version. Update the app first."
+                RestoreOutcome.Unavailable ->
+                    restoreMessage = "That folder isn't accessible right now."
+                RestoreOutcome.NothingToRestore -> {
+                    // First run: the folder is now the mirror target - start using it.
+                    container.setOnboarded()
+                    onboarded = true
+                }
+            }
+            restoreInProgress = false
+        }
     }
     if (onboarded != true) {
         if (onboarded == false) {
             OnboardingScreen(
-                onContinue = {
+                onChooseBackupFolder = { restoreFolderLauncher.launch(backupFolderPickerUri()) },
+                onSkipBackup = {
                     scope.launch {
                         container.setOnboarded()
                         onboarded = true
                     }
                 },
+                backupInProgress = restoreInProgress,
+                backupMessage = restoreMessage,
             )
         }
         return
+    }
+
+    // "What's new" once per version: silent on a fresh install, shown after an update.
+    var whatsNew by remember { mutableStateOf<ReleaseNote?>(null) }
+    LaunchedEffect(Unit) {
+        val lastSeen = container.lastSeenVersion()
+        if (lastSeen == null) {
+            // No marker yet: a fresh install stays silent, but an existing user
+            // upgrading from a build before this feature gets the notes.
+            if (container.onboarded()) {
+                whatsNew = ReleaseNotes.forVersion(BuildConfig.VERSION_NAME)
+            }
+            container.setLastSeenVersion(BuildConfig.VERSION_NAME)
+        } else if (lastSeen != BuildConfig.VERSION_NAME) {
+            whatsNew = ReleaseNotes.forVersion(BuildConfig.VERSION_NAME)
+        }
     }
 
     val homeViewModel = remember { HomeViewModel(container) }
@@ -925,6 +989,17 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
                 onDismiss = {
                     availableUpdate = null
                     scope.launch { container.setDismissedUpdateVersion(info.versionName) }
+                },
+            )
+        }
+
+        // Once per version, after the update actually landed.
+        whatsNew?.let { note ->
+            WhatsNewDialog(
+                note = note,
+                onDismiss = {
+                    whatsNew = null
+                    scope.launch { container.setLastSeenVersion(BuildConfig.VERSION_NAME) }
                 },
             )
         }

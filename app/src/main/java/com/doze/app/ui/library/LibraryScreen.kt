@@ -269,7 +269,8 @@ fun LibraryScreen(
                 title = "Download music",
                 subtitle = if (state.downloads.isEmpty()) "Nothing downloaded yet" else {
                     val items = state.downloads
-                    "${items.size} songs · ${formatBytes(items.sumOf { it.bytes })}"
+                    (if (items.size == 1) "1 song" else "${items.size} songs") +
+                        " · ${formatBytes(items.sumOf { it.bytes })}"
                 },
                 chevron = true,
                 onClick = { onOpenPage(LibraryPage.DOWNLOADS) },
