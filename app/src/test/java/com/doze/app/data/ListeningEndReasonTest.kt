@@ -107,6 +107,34 @@ class ListeningEndReasonTest {
     }
 
     @Test
+    fun `clearing the queue is not a skip`() {
+        assertEquals(
+            EndReason.QUEUE_CHANGED,
+            sessionEndReason(
+                hadError = false,
+                stateEnded = false,
+                transition = SessionTransition.PLAYLIST_CHANGED,
+                direction = SkipDirection.UNKNOWN,
+                sameSong = false,
+                listenedMs = 10_000L,
+                hasCurrentSong = false,
+            ),
+        )
+    }
+
+    @Test
+    fun `tracked index follows the current song through queue edits`() {
+        // The same song is still current but moved from index 4 to 2.
+        assertEquals(2, trackedIndexAfterTimelineChange(4, 2, "song-a", "song-a"))
+        // Another song is current now: keep the old index for the transition.
+        assertEquals(4, trackedIndexAfterTimelineChange(4, 7, "song-b", "song-a"))
+        // Queue cleared: nothing current.
+        assertEquals(4, trackedIndexAfterTimelineChange(4, 0, null, "song-a"))
+        // Nothing tracked yet.
+        assertEquals(4, trackedIndexAfterTimelineChange(4, 1, "song-b", null))
+    }
+
+    @Test
     fun `minimum saved length depends on the end reason`() {
         assertEquals(1_000L, minimumSessionMs(EndReason.SKIPPED))
         assertEquals(5_000L, minimumSessionMs(EndReason.COMPLETED))

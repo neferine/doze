@@ -67,7 +67,6 @@ import com.doze.app.ui.components.LoadingState
 import com.doze.app.ui.components.MusicNoteIcon
 import com.doze.app.ui.components.ShuffleIcon
 import com.doze.app.ui.components.SongActionsSheet
-import com.doze.app.ui.components.SwipeToRemove
 import com.doze.core.ItemKind
 import com.doze.core.SongItem
 import com.doze.core.highResArtworkUrl
@@ -75,7 +74,7 @@ import com.doze.core.highResArtworkUrl
 /**
  * Local playlist detail (A2): Deezer-style collage header (first four covers), name with rename,
  * Play/Shuffle/Download actions, and the track list. Rows show a downloaded check (or a ring while
- * queued), a 3-dot actions sheet and swipe-to-remove - no drag handle for now (the queue reorders).
+ * queued) and a 3-dot actions sheet - no drag handle or swipe for now (the queue reorders).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -184,20 +183,13 @@ fun PlaylistDetailScreen(
                     }
                 } else {
                     itemsIndexed(state.songs, key = { _, song -> song.songId }) { index, song ->
-                        SwipeToRemove(
-                            onRemove = {
-                                viewModel.remove(song.songId)
-                                onShowMessage("Removed ${song.title} from playlist")
-                            },
-                        ) {
-                            PlaylistSongRow(
-                                song = song,
-                                downloaded = song.songId in state.downloadedIds,
-                                downloading = song.songId in state.downloadingIds,
-                                onPlay = { onPlayItems(state.items, index) },
-                                onActions = { actionsSong = song },
-                            )
-                        }
+                        PlaylistSongRow(
+                            song = song,
+                            downloaded = song.songId in state.downloadedIds,
+                            downloading = song.songId in state.downloadingIds,
+                            onPlay = { onPlayItems(state.items, index) },
+                            onActions = { actionsSong = song },
+                        )
                     }
                 }
             }

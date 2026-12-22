@@ -27,6 +27,7 @@ import com.doze.app.data.SkipDirection
 import com.doze.app.data.minimumSessionMs
 import com.doze.app.data.sessionEndReason
 import com.doze.app.data.skipDirection
+import com.doze.app.data.trackedIndexAfterTimelineChange
 import com.doze.core.SongItem
 import com.doze.core.completionPercent
 import com.google.common.util.concurrent.Futures
@@ -244,6 +245,22 @@ class MusicService : MediaLibraryService() {
             }
         }
 
+        override fun onTimelineChanged(
+            timeline: androidx.media3.common.Timeline,
+            reason: Int,
+        ) {
+            // Queue moves/edits shift the current item's index: keep
+            // statsItemIndex pointing at the song being tracked, so the
+            // direction at its transition is still correct.
+            val p = player ?: return
+            statsItemIndex = trackedIndexAfterTimelineChange(
+                previousIndex = statsItemIndex,
+                currentIndex = p.currentMediaItemIndex,
+                currentSongId = p.currentMediaItem?.mediaId,
+                trackedSongId = statsSongId,
+            )
+        }
+
         override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
             // An auto-skip after an error is not a user skip: never a negative taste signal.
             statsHadError = true
@@ -346,6 +363,7 @@ class MusicService : MediaLibraryService() {
             transition = sessionTransition(transitionReason),
             direction = direction,
             sameSong = player?.currentMediaItem?.mediaId == songId,
+            hasCurrentSong = player?.currentMediaItem != null,
             listenedMs = total,
         )
         if (total < minimumSessionMs(endReason)) return

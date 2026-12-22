@@ -33,6 +33,23 @@ class RecommendationLogicTest {
     }
 
     @Test
+    fun `seeds skip non-positive blocked and skip-heavy songs`() {
+        val liked = listOf(song("liked"), song("blocked"), song("skipped"), song("zero"))
+        val played = listOf(song("played"), song("liked"))
+        val seeds = pickSeeds(
+            liked = liked,
+            played = played,
+            songScores = mapOf(
+                "liked" to 4.0, "blocked" to 6.0, "skipped" to 5.0, "zero" to 0.0, "played" to 2.0,
+            ),
+            skipHeavyIds = setOf("skipped"),
+            blocked = { it.id == "blocked" },
+            limit = 3,
+        )
+        assertEquals(listOf("liked", "played"), seeds.map { it.id })
+    }
+
+    @Test
     fun `one refresh-heavy day is not three days`() {
         val day = 86_400_000L
         // Three impressions, all on the same day: one distinct day.

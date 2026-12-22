@@ -40,7 +40,15 @@ class RecommendationEngine(private val container: AppContainer) {
         val playedSongs = profile.songScores.entries
             .sortedByDescending { it.value }
             .mapNotNull { (songId, _) -> profile.songItems[songId] }
-        val seeds = (likedSongs + playedSongs).distinctBy { it.id }.take(SEED_COUNT)
+        // Seeds: positive-score songs only, never blocked or skip-heavy ones.
+        val seeds = pickSeeds(
+            liked = likedSongs,
+            played = playedSongs,
+            songScores = profile.songScores,
+            skipHeavyIds = profile.skipHeavySongIds,
+            blocked = { rules.excludes(it) },
+            limit = SEED_COUNT,
+        )
         val candidates = LinkedHashMap<String, RecommendationCandidate>()
 
         // Familiar: liked and most-played songs the ranker would actually keep.
@@ -152,13 +160,21 @@ class RecommendationEngine(private val container: AppContainer) {
         seedSongs(tasteProfile.compute(), limit).map { it.id }
 
     private suspend fun seedSongs(profile: TasteProfile, limit: Int): List<SongItem> {
+        val rules = container.exclusionRules()
         val liked = runCatching { container.likeDao.observeLikedSongs().first() }
             .getOrDefault(emptyList())
             .map { it.toSongItem() }
         val played = profile.songScores.entries
             .sortedByDescending { it.value }
             .mapNotNull { (songId, _) -> profile.songItems[songId] }
-        return (liked + played).distinctBy { it.id }.take(limit)
+        return pickSeeds(
+            liked = liked,
+            played = played,
+            songScores = profile.songScores,
+            skipHeavyIds = profile.skipHeavySongIds,
+            blocked = { rules.excludes(it) },
+            limit = limit,
+        )
     }
 
     /** Least-loved song that still has a real listen: a different corner of the taste. */

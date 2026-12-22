@@ -59,6 +59,8 @@ fun sessionEndReason(
     direction: SkipDirection,
     sameSong: Boolean,
     listenedMs: Long,
+    /** The player still has a current item. False when the queue was cleared. */
+    hasCurrentSong: Boolean = true,
 ): String = when {
     hadError -> EndReason.ERROR
     stateEnded -> EndReason.COMPLETED
@@ -68,11 +70,26 @@ fun sessionEndReason(
         SkipDirection.FORWARD -> EndReason.SKIPPED
         SkipDirection.BACKWARD, SkipDirection.UNKNOWN -> EndReason.STOPPED
     }
-    transition == SessionTransition.PLAYLIST_CHANGED ->
-        if (!sameSong && listenedMs < DIFFERENT_SONG_SKIP_MS) EndReason.SKIPPED
-        else EndReason.QUEUE_CHANGED
+    transition == SessionTransition.PLAYLIST_CHANGED -> when {
+        // Queue cleared: the song did not get skipped TO anything.
+        !hasCurrentSong -> EndReason.QUEUE_CHANGED
+        !sameSong && listenedMs < DIFFERENT_SONG_SKIP_MS -> EndReason.SKIPPED
+        else -> EndReason.QUEUE_CHANGED
+    }
     else -> EndReason.STOPPED
 }
+
+/**
+ * Index to keep tracking after a timeline change: while the tracked song is
+ * still the current one, follow its NEW index (queue moves and edits shift it);
+ * otherwise keep the old value - the transition itself classifies the end.
+ */
+fun trackedIndexAfterTimelineChange(
+    previousIndex: Int,
+    currentIndex: Int,
+    currentSongId: String?,
+    trackedSongId: String?,
+): Int = if (currentSongId != null && currentSongId == trackedSongId) currentIndex else previousIndex
 
 /**
  * Shortest listen worth saving for [endReason]: instant skips are taste evidence

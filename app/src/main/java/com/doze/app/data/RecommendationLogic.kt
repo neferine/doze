@@ -28,6 +28,25 @@ fun pickFamiliar(
     .take(limit)
 
 /**
+ * Radio/profile seeds: liked and most-played songs that actually carry a
+ * positive score and are not blocked or skip-heavy. A zero-or-negative score
+ * (an artist/song the user keeps skipping) must never seed more of the same.
+ */
+fun pickSeeds(
+    liked: List<SongItem>,
+    played: List<SongItem>,
+    songScores: Map<String, Double>,
+    skipHeavyIds: Set<String>,
+    blocked: (SongItem) -> Boolean,
+    limit: Int,
+): List<SongItem> = (liked + played)
+    .distinctBy { it.id }
+    .filter { (songScores[it.id] ?: 0.0) > 0.0 }
+    .filterNot { it.id in skipHeavyIds }
+    .filterNot(blocked)
+    .take(limit)
+
+/**
  * Distinct days each song was shown, from raw impression timestamps.
  * Counting rows would let one refresh-heavy day look like three days.
  */

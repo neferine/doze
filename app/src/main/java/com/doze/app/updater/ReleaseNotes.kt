@@ -34,8 +34,11 @@ object ReleaseNotes {
                     "playlist downloads running a few at a time.",
                 "Cleaner playlist page: a downloaded check on every row (ring " +
                     "while queued), a header download arc that becomes a check, " +
-                    "a 3-dot song menu, and swipe to remove - no drag handle " +
-                    "(the queue still reorders).",
+                    "and a 3-dot song menu - no drag handle (the queue still " +
+                    "reorders).",
+                "Smarter recommendations: instant skips count from 1 second, " +
+                    "and a song shown again and again without ever being played " +
+                    "drops down.",
             ),
         ),
         ReleaseNote(
