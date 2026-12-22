@@ -25,8 +25,9 @@ data class TasteProfile(
     val songScores: Map<String, Double> = emptyMap(),
     val artistScores: Map<String, Double> = emptyMap(),
     val recentSongIds: Set<String> = emptySet(),
-    val dislikedSongIds: Set<String> = emptySet(),
     val skipHeavySongIds: Set<String> = emptySet(),
+    /** Shown on 3+ distinct days in the last 14 and never played: the ranker lowers these. */
+    val heavilyShownUnplayedSongIds: Set<String> = emptySet(),
     /** songId -> other songIds heard in the same listening run (metadata-free similarity). */
     val coPlay: Map<String, Set<String>> = emptyMap(),
     /** songId -> normalized artist key. */
@@ -37,6 +38,13 @@ data class TasteProfile(
     val sessionCount: Int = 0,
 ) {
     val isEmpty: Boolean get() = songScores.isEmpty() && artistScores.isEmpty()
+
+    /**
+     * Artists the profile actually knows: a positive score. Instant skips are
+     * saved now and can push an artist's score to zero or below - that is not
+     * "known", so exploration may still treat them as new.
+     */
+    val knownArtistKeys: Set<String> get() = artistScores.filterValues { it > 0.0 }.keys
 }
 
 class UserTasteProfile(private val container: AppContainer) {
@@ -132,7 +140,11 @@ class UserTasteProfile(private val container: AppContainer) {
             }
         }
 
-        val recentSongIds = sessions.sortedByDescending { it.startedAtMs }
+        // Instant skips are saved now, but they must not fill the recent window:
+        // only real listens (>= 5 s) count as "recently played".
+        val recentSongIds = sessions
+            .filter { it.listenedMs >= 5_000L }
+            .sortedByDescending { it.startedAtMs }
             .take(RECENT_WINDOW).map { it.songId }.toSet()
         val skipHeavy = skipCounts.filter { (songId, skips) ->
             skips >= 2 && skips * 2 >= (sessionCounts[songId] ?: skips)
@@ -140,11 +152,26 @@ class UserTasteProfile(private val container: AppContainer) {
         val coPlay = coPlayMap(sessions)
         val topArtist = artistScores.maxByOrNull { it.value }?.key?.takeIf { artistScores.getValue(it) > 0.0 }
 
+        // Shown-but-never-played penalty input: distinct days, not impression rows.
+        val shownSinceMs = nowMs - SHOWN_UNPLAYED_DAYS * DAY_MS
+        val impressions = runCatching {
+            container.recommendationImpressionDao.impressionsSince(shownSinceMs)
+        }.getOrDefault(emptyList())
+        val playedInWindow = sessions
+            .filter { it.startedAtMs >= shownSinceMs }
+            .map { it.songId }
+            .toSet()
+        val heavilyShown = heavilyShownUnplayed(
+            dayCounts = shownDayCounts(impressions.map { it.songId to it.shownAtMs }),
+            playedIds = playedInWindow,
+        )
+
         return TasteProfile(
             songScores = songScores,
             artistScores = artistScores,
             recentSongIds = recentSongIds,
             skipHeavySongIds = skipHeavy,
+            heavilyShownUnplayedSongIds = heavilyShown,
             coPlay = coPlay,
             songArtists = songArtists,
             songItems = songItems,
@@ -167,7 +194,8 @@ class UserTasteProfile(private val container: AppContainer) {
             }
             run = mutableListOf()
         }
-        for (s in sessions.sortedBy { it.startedAtMs }) {
+        // A skipped song is not a listen: it must not co-occur with its neighbours.
+        for (s in sessions.filter { it.endReason != "SKIPPED" }.sortedBy { it.startedAtMs }) {
             if (lastAt > 0L && s.startedAtMs - lastAt > RUN_GAP_MS) flush()
             run += s.songId
             lastAt = s.endedAtMs
@@ -192,5 +220,6 @@ class UserTasteProfile(private val container: AppContainer) {
         private const val RECENT_WINDOW = 80
         private const val RUN_GAP_MS = 45 * 60_000L
         private const val MAX_RUN = 12
+        private const val SHOWN_UNPLAYED_DAYS = 14L
     }
 }

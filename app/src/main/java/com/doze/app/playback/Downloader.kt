@@ -13,10 +13,14 @@ import com.doze.core.SongItem
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -68,59 +72,89 @@ class Downloader(
         }
     }
 
-    /** Start downloading [song] (no-op when already downloading). */
+    /** Start downloading [song] (no-op when already queued or downloading). */
     fun download(song: SongItem) {
         if (song.id.isBlank() || _inFlight.value.contains(song.id)) return
-        _inFlight.value = _inFlight.value + song.id
+        _inFlight.update { it + song.id }
         scope.launch {
-            downloadSlots.withPermit {
-                try {
-                    val existing = findLocal(song.id)
-                    if (existing != null) {
-                        // File already on disk (e.g. the index row was lost): re-index, don't re-fetch.
-                        indexDownload(song, existing)
-                        return@withPermit
+            val ok = downloadSlots.withPermit { runDownload(song) }
+            _inFlight.update { it - song.id }
+            _events.emit(if (ok) "Downloaded ${song.title}" else "Download failed: ${song.title}")
+        }
+    }
+
+    /**
+     * Download a batch (a whole playlist) capped at [MAX_CONCURRENT_DOWNLOADS]
+     * streams, reporting ONE summary at the end ("10 downloaded, 2 failed")
+     * instead of a message per song. [inFlight] covers queued songs too, so the
+     * UI can show a ring on everything waiting for a slot.
+     */
+    fun downloadAll(songs: List<SongItem>) {
+        val batch = songs
+            .filter { it.id.isNotBlank() }
+            .distinctBy { it.id }
+            .filterNot { _inFlight.value.contains(it.id) }
+        if (batch.isEmpty()) return
+        _inFlight.update { set -> set + batch.map { it.id } }
+        scope.launch {
+            val results = coroutineScope {
+                batch.map { song ->
+                    async {
+                        downloadSlots.withPermit { runDownload(song) }
+                            .also { _inFlight.update { set -> set - song.id } }
                     }
-                    val format = resolver.resolve(song.id).format
-                    val ext = if (format.mimeType.startsWith("audio/mp4")) "m4a" else "webm"
-                    val name = "${song.id}.$ext"
-                    val source = ResolvingDataSourceFactory(context, resolver) { id ->
-                        if (id == song.id) null else localSource(id)
-                    }.createDataSource()
-                    source.open(DataSpec(Uri.parse(song.id)))
-                    var total = 0L
-                    val writeBlock: (OutputStream) -> Unit = { out ->
-                        val buffer = ByteArray(64 * 1024)
-                        while (true) {
-                            val read = source.read(buffer, 0, buffer.size)
-                            if (read < 0) break
-                            out.write(buffer, 0, read)
-                            total += read
-                        }
-                    }
-                    val saved: String? = try {
-                        if (store.isAvailable()) {
-                            if (store.writeDownload(name, format.mimeType, writeBlock)) name else null
-                        } else {
-                            writeLegacyFile(name, writeBlock)
-                        }
-                    } finally {
-                        runCatching { source.close() }
-                    }
-                    if (saved != null) {
-                        indexDownload(song, saved, total)
-                        _events.emit("Downloaded ${song.title}")
-                    } else {
-                        android.util.Log.w(TAG, "Download write failed for song=${song.id}")
-                        _events.emit("Download failed: ${song.title}")
-                    }
-                } catch (e: Exception) {
-                    android.util.Log.w(TAG, "Download failed for song=${song.id}: ${e.message}", e)
-                    _events.emit("Download failed: ${song.title}")
-                } finally {
-                    _inFlight.value = _inFlight.value - song.id
+                }.awaitAll()
+            }
+            val ok = results.count { it }
+            val failed = results.size - ok
+            _events.emit(if (failed == 0) "$ok downloaded" else "$ok downloaded, $failed failed")
+        }
+    }
+
+    /** Fetch and store one song; true when it is on disk and indexed. */
+    private suspend fun runDownload(song: SongItem): Boolean {
+        try {
+            val existing = findLocal(song.id)
+            if (existing != null) {
+                // File already on disk (e.g. the index row was lost): re-index, don't re-fetch.
+                indexDownload(song, existing)
+                return true
+            }
+            val format = resolver.resolve(song.id).format
+            val ext = if (format.mimeType.startsWith("audio/mp4")) "m4a" else "webm"
+            val name = "${song.id}.$ext"
+            val source = ResolvingDataSourceFactory(context, resolver) { id ->
+                if (id == song.id) null else localSource(id)
+            }.createDataSource()
+            source.open(DataSpec(Uri.parse(song.id)))
+            var total = 0L
+            val writeBlock: (OutputStream) -> Unit = { out ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    val read = source.read(buffer, 0, buffer.size)
+                    if (read < 0) break
+                    out.write(buffer, 0, read)
+                    total += read
                 }
             }
+            val saved: String? = try {
+                if (store.isAvailable()) {
+                    if (store.writeDownload(name, format.mimeType, writeBlock)) name else null
+                } else {
+                    writeLegacyFile(name, writeBlock)
+                }
+            } finally {
+                runCatching { source.close() }
+            }
+            if (saved == null) {
+                android.util.Log.w(TAG, "Download write failed for song=${song.id}")
+                return false
+            }
+            indexDownload(song, saved, total)
+            return true
+        } catch (e: Exception) {
+            android.util.Log.w(TAG, "Download failed for song=${song.id}: ${e.message}", e)
+            return false
         }
     }
 

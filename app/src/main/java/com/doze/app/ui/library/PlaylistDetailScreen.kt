@@ -2,7 +2,6 @@ package com.doze.app.ui.library
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -10,28 +9,23 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
-import com.doze.app.ui.components.DownloadIcon
-import com.doze.app.ui.components.DragHandleIcon
-import com.doze.app.ui.components.MusicNoteIcon
-import com.doze.app.ui.components.ShuffleIcon
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -46,7 +40,6 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -55,30 +48,34 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.doze.app.data.AppContainer
+import com.doze.app.data.SongEntity
 import com.doze.app.data.toSongItem
 import com.doze.app.ui.components.ArtworkImage
 import com.doze.app.ui.components.CollapsingTopBar
 import com.doze.app.ui.components.ConfirmDialog
+import com.doze.app.ui.components.DownloadIcon
 import com.doze.app.ui.components.EmptyState
 import com.doze.app.ui.components.LoadingState
+import com.doze.app.ui.components.MusicNoteIcon
+import com.doze.app.ui.components.ShuffleIcon
+import com.doze.app.ui.components.SongActionsSheet
+import com.doze.app.ui.components.SwipeToRemove
+import com.doze.core.ItemKind
 import com.doze.core.SongItem
 import com.doze.core.highResArtworkUrl
-import kotlin.math.roundToInt
 
 /**
  * Local playlist detail (A2): Deezer-style collage header (first four covers), name with rename,
- * Play/Shuffle actions, and long-press drag-reorderable track rows with remove. Delete is two-tap.
+ * Play/Shuffle/Download actions, and the track list. Rows show a downloaded check (or a ring while
+ * queued), a 3-dot actions sheet and swipe-to-remove - no drag handle for now (the queue reorders).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -91,31 +88,30 @@ fun PlaylistDetailScreen(
     onDeleted: () -> Unit,
     onFindSongs: () -> Unit = {},
     onShowMessage: (String) -> Unit = {},
+    onPlayNext: (SongItem) -> Unit = {},
+    onAddToQueue: (SongItem) -> Unit = {},
+    onAddToPlaylist: (SongItem) -> Unit = {},
+    onOpenArtist: (SongItem) -> Unit = {},
+    onOpenAlbum: (SongItem) -> Unit = {},
+    onExcludeSong: (SongItem) -> Unit = {},
+    onExcludeArtist: (String, String?) -> Unit = { _, _ -> },
+    likedIds: Set<String> = emptySet(),
+    onToggleLike: (SongItem) -> Unit = {},
 ) {
     val viewModel = remember(playlistId) { PlaylistDetailViewModel(container, playlistId) }
     val state = viewModel.state
     var showRename by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
+    var confirmRemoveDownloads by remember { mutableStateOf(false) }
+    var actionsSong by remember { mutableStateOf<SongEntity?>(null) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var draggingIndex by remember { mutableStateOf<Int?>(null) }
-    var dragOffsetY by remember { mutableFloatStateOf(0f) }
-    val itemHeightPx = with(LocalDensity.current) { 72.dp.toPx() }
     val listState = rememberLazyListState()
     val collapseAt = with(LocalDensity.current) { 220.dp.roundToPx() }
     val collapsed by remember {
         derivedStateOf {
             listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > collapseAt
         }
-    }
-
-    fun finishDrag() {
-        val from = draggingIndex ?: return
-        val steps = (dragOffsetY / itemHeightPx).roundToInt()
-        val target = (from + steps).coerceIn(0, (state.songs.size - 1).coerceAtLeast(0))
-        if (target != from) viewModel.move(from, target)
-        draggingIndex = null
-        dragOffsetY = 0f
     }
 
     Surface(
@@ -138,109 +134,72 @@ fun PlaylistDetailScreen(
                         thumbs = state.songs.take(4).map { it.thumbnailUrl },
                     )
                 }
-            item {
-                Column(Modifier.padding(horizontal = 20.dp)) {
-                    Spacer(Modifier.height(16.dp))
-                    if (state.songs.isNotEmpty()) {
-                        Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp)) {
-                            Button(onClick = { onPlayItems(state.items, 0) }) {
-                                Icon(Icons.Filled.PlayArrow, contentDescription = null)
-                                Spacer(Modifier.width(6.dp))
-                                Text("Play")
-                            }
-                            OutlinedButton(
-                                onClick = { onPlayShuffled(state.items.shuffled()) },
-                                enabled = state.songs.size > 1,
+                item {
+                    Column(Modifier.padding(horizontal = 20.dp)) {
+                        Spacer(Modifier.height(16.dp))
+                        if (state.songs.isNotEmpty()) {
+                            Row(
+                                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Icon(ShuffleIcon, contentDescription = null)
-                                Spacer(Modifier.width(6.dp))
-                                Text("Shuffle")
+                                Button(onClick = { onPlayItems(state.items, 0) }) {
+                                    Icon(Icons.Filled.PlayArrow, contentDescription = null)
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Play")
+                                }
+                                OutlinedButton(
+                                    onClick = { onPlayShuffled(state.items.shuffled()) },
+                                    enabled = state.songs.size > 1,
+                                ) {
+                                    Icon(ShuffleIcon, contentDescription = null)
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Shuffle")
+                                }
+                                Spacer(Modifier.weight(1f))
+                                DownloadStateButton(
+                                    downloaded = state.downloadedCount,
+                                    total = state.songs.size,
+                                    downloading = state.anyDownloading,
+                                    onClick = { viewModel.downloadMissing() },
+                                )
                             }
+                            Spacer(Modifier.height(12.dp))
                         }
-                        Spacer(Modifier.height(12.dp))
                     }
                 }
-            }
 
-            if (!state.loaded) {
-                item {
-                    Box(Modifier.padding(horizontal = 20.dp)) { LoadingState("Loading playlist...") }
-                }
-            } else if (state.songs.isEmpty()) {
-                item {
-                    Box(Modifier.padding(horizontal = 20.dp)) {
-                        EmptyState(
-                            message = "No songs yet.\nAdd songs from search, Home, or an artist page.",
-                            actionLabel = "Find songs",
-                            onAction = onFindSongs,
-                        )
+                if (!state.loaded) {
+                    item {
+                        Box(Modifier.padding(horizontal = 20.dp)) { LoadingState("Loading playlist...") }
                     }
-                }
-            } else {
-                itemsIndexed(state.songs, key = { _, song -> song.songId }) { index, song ->
-                    val item = song.toSongItem()
-                    val isDragging = draggingIndex == index
-                    Row(
-                        modifier = Modifier
-                            .animateItem()
-                            .fillMaxWidth()
-                            .height(72.dp)
-                            .zIndex(if (isDragging) 1f else 0f)
-                            .offset { IntOffset(0, if (isDragging) dragOffsetY.roundToInt() else 0) }
-                            .background(
-                                color = if (isDragging) MaterialTheme.colorScheme.surfaceVariant
-                                else androidx.compose.ui.graphics.Color.Transparent,
-                                shape = RoundedCornerShape(12.dp),
+                } else if (state.songs.isEmpty()) {
+                    item {
+                        Box(Modifier.padding(horizontal = 20.dp)) {
+                            EmptyState(
+                                message = "No songs yet.\nAdd songs from search, Home, or an artist page.",
+                                actionLabel = "Find songs",
+                                onAction = onFindSongs,
                             )
-                            .pointerInput(state.songs) {
-                                detectDragGesturesAfterLongPress(
-                                    onDragStart = { draggingIndex = index; dragOffsetY = 0f },
-                                    onDragEnd = { finishDrag() },
-                                    onDragCancel = { draggingIndex = null; dragOffsetY = 0f },
-                                    onDrag = { change, dragAmount ->
-                                        change.consume()
-                                        dragOffsetY += dragAmount.y
-                                    },
-                                )
-                            }
-                            .clickable { onPlayItems(state.items, index) }
-                            .padding(horizontal = 20.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            DragHandleIcon,
-                            contentDescription = "Drag to reorder",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.width(36.dp),
-                        )
-                        ArtworkImage(song.thumbnailUrl, 48.dp)
-                        Spacer(Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = song.title,
-                                style = MaterialTheme.typography.titleMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            if (song.artistName.isNotBlank()) {
-                                Text(
-                                    text = song.artistName,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
                         }
-                        IconButton(onClick = {
-                            viewModel.remove(song.songId)
-                            onShowMessage("Removed ${song.title} from playlist")
-                        }) {
-                            Icon(Icons.Filled.Clear, contentDescription = "Remove from playlist")
+                    }
+                } else {
+                    itemsIndexed(state.songs, key = { _, song -> song.songId }) { index, song ->
+                        SwipeToRemove(
+                            onRemove = {
+                                viewModel.remove(song.songId)
+                                onShowMessage("Removed ${song.title} from playlist")
+                            },
+                        ) {
+                            PlaylistSongRow(
+                                song = song,
+                                downloaded = song.songId in state.downloadedIds,
+                                downloading = song.songId in state.downloadingIds,
+                                onPlay = { onPlayItems(state.items, index) },
+                                onActions = { actionsSong = song },
+                            )
                         }
                     }
                 }
-            }
             }
 
             CollapsingTopBar(
@@ -291,7 +250,6 @@ fun PlaylistDetailScreen(
         )
     }
 
-    // Overflow actions (Deezer pattern): edit, add songs, download, delete.
     if (showMenu) {
         ModalBottomSheet(
             onDismissRequest = { showMenu = false },
@@ -302,9 +260,13 @@ fun PlaylistDetailScreen(
                 songCount = state.songs.size,
                 thumbnailUrl = state.songs.firstOrNull()?.thumbnailUrl,
                 hasSongs = state.songs.isNotEmpty(),
+                downloadedCount = state.downloadedCount,
+                allDownloaded = state.allDownloaded,
+                anyDownloading = state.anyDownloading,
                 onEdit = { showMenu = false; showRename = true },
                 onAddSongs = { showMenu = false; onFindSongs() },
-                onDownload = { showMenu = false; viewModel.downloadAll() },
+                onDownloadMissing = { showMenu = false; viewModel.downloadMissing() },
+                onRemoveAllDownloads = { showMenu = false; confirmRemoveDownloads = true },
                 onDelete = { showMenu = false; confirmDelete = true },
             )
         }
@@ -321,6 +283,174 @@ fun PlaylistDetailScreen(
                 onDeleted()
             },
         )
+    }
+
+    if (confirmRemoveDownloads) {
+        ConfirmDialog(
+            title = "Remove all downloads?",
+            message = "These songs will no longer be available offline - in this playlist or " +
+                "any other: a downloaded file is shared by every playlist. You can download them again.",
+            confirmLabel = "Remove",
+            onDismiss = { confirmRemoveDownloads = false },
+            onConfirm = {
+                confirmRemoveDownloads = false
+                viewModel.removeAllDownloads()
+            },
+        )
+    }
+
+    actionsSong?.let { song ->
+        val item = song.toSongItem()
+        val albumSeed = song.albumBrowseId?.let { albumId ->
+            SongItem(
+                id = "",
+                title = song.albumTitle ?: item.title,
+                subtitle = song.artistName,
+                thumbnailUrl = song.thumbnailUrl,
+                browseId = albumId,
+                kind = ItemKind.ALBUM,
+            )
+        }
+        SongActionsSheet(
+            song = item,
+            onDismiss = { actionsSong = null },
+            isLiked = song.songId in likedIds,
+            isDownloaded = song.songId in state.downloadedIds,
+            isDownloading = song.songId in state.downloadingIds,
+            onToggleLike = { onToggleLike(item) },
+            onAddToPlaylist = { onAddToPlaylist(item) },
+            onPlayNext = { onPlayNext(item) },
+            onAddToQueue = { onAddToQueue(item) },
+            onDownload = { viewModel.download(item) },
+            onRemoveDownload = { viewModel.removeDownload(song.songId) },
+            onOpenAlbum = albumSeed?.let { seed -> { onOpenAlbum(seed) } },
+            onOpenArtist = song.artistName.takeIf { it.isNotBlank() }?.let { name ->
+                {
+                    onOpenArtist(
+                        SongItem(
+                            id = "",
+                            title = name,
+                            thumbnailUrl = song.thumbnailUrl,
+                            kind = ItemKind.ARTIST,
+                        )
+                    )
+                }
+            },
+            onBlockSong = { onExcludeSong(item) },
+            onBlockArtist = song.artistName.takeIf { it.isNotBlank() }?.let { name ->
+                { onExcludeArtist(name, song.thumbnailUrl) }
+            },
+            onRemoveFromPlaylist = {
+                viewModel.remove(song.songId)
+                onShowMessage("Removed ${song.title} from playlist")
+            },
+        )
+    }
+}
+
+/**
+ * One playlist row: artwork, title, artist, a downloaded check (or a ring while
+ * queued/downloading) and the 3-dot actions button. Swipe removal is added by the caller.
+ */
+@Composable
+private fun PlaylistSongRow(
+    song: SongEntity,
+    downloaded: Boolean,
+    downloading: Boolean,
+    onPlay: () -> Unit,
+    onActions: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth()
+            .clickable(onClick = onPlay)
+            .padding(start = 20.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        ArtworkImage(song.thumbnailUrl, 48.dp)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = song.title,
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                when {
+                    downloaded -> Icon(
+                        Icons.Filled.Check,
+                        contentDescription = "Downloaded",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(14.dp),
+                    )
+                    downloading -> CircularProgressIndicator(
+                        modifier = Modifier.size(14.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                if (downloaded || downloading) Spacer(Modifier.width(6.dp))
+                if (song.artistName.isNotBlank()) {
+                    Text(
+                        text = song.artistName,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+        IconButton(onClick = onActions) {
+            Icon(Icons.Filled.MoreVert, contentDescription = "Song options")
+        }
+    }
+}
+
+/**
+ * Header download control: a ring whose arc is downloaded / total, turning into
+ * a filled check when every song is stored. Tapping queues the missing ones.
+ */
+@Composable
+private fun DownloadStateButton(
+    downloaded: Int,
+    total: Int,
+    downloading: Boolean,
+    onClick: () -> Unit,
+) {
+    val complete = total > 0 && downloaded >= total
+    Box(
+        modifier = Modifier.size(48.dp).clip(CircleShape)
+            .clickable(enabled = !complete && total > 0, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (complete) {
+            Box(
+                modifier = Modifier.fillMaxSize()
+                    .background(MaterialTheme.colorScheme.primary, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Filled.Check,
+                    contentDescription = "All songs downloaded",
+                    tint = MaterialTheme.colorScheme.onPrimary,
+                )
+            }
+        } else {
+            CircularProgressIndicator(
+                progress = { if (total > 0) downloaded.toFloat() / total else 0f },
+                modifier = Modifier.fillMaxSize(),
+                strokeWidth = 2.5.dp,
+                color = MaterialTheme.colorScheme.primary,
+                trackColor = MaterialTheme.colorScheme.surfaceVariant,
+            )
+            Icon(
+                DownloadIcon,
+                contentDescription = if (downloading) "Downloading playlist" else "Download playlist",
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp),
+            )
+        }
     }
 }
 
@@ -400,9 +530,13 @@ private fun PlaylistActionsSheet(
     songCount: Int,
     thumbnailUrl: String?,
     hasSongs: Boolean,
+    downloadedCount: Int,
+    allDownloaded: Boolean,
+    anyDownloading: Boolean,
     onEdit: () -> Unit,
     onAddSongs: () -> Unit,
-    onDownload: () -> Unit,
+    onDownloadMissing: () -> Unit,
+    onRemoveAllDownloads: () -> Unit,
     onDelete: () -> Unit,
 ) {
     Column(modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 24.dp)) {
@@ -426,7 +560,22 @@ private fun PlaylistActionsSheet(
         Spacer(Modifier.height(12.dp))
         SheetAction(Icons.Filled.Edit, "Edit playlist", onClick = onEdit)
         SheetAction(Icons.Filled.Add, "Add songs", onClick = onAddSongs)
-        SheetAction(DownloadIcon, "Download playlist", enabled = hasSongs, onClick = onDownload)
+        SheetAction(
+            DownloadIcon,
+            "Download missing",
+            enabled = hasSongs && !allDownloaded,
+            onClick = onDownloadMissing,
+        )
+        if (downloadedCount > 0) {
+            SheetAction(
+                DownloadIcon,
+                "Remove all downloads",
+                // A queued download would finish and re-add its row after the wipe.
+                enabled = !anyDownloading,
+                tint = MaterialTheme.colorScheme.error,
+                onClick = onRemoveAllDownloads,
+            )
+        }
         SheetAction(
             Icons.Filled.Delete,
             "Delete playlist",
@@ -450,7 +599,7 @@ private fun SheetAction(
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
             .clickable(enabled = enabled) { onClick() }
             .padding(vertical = 14.dp),
     ) {

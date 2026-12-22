@@ -60,6 +60,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import com.doze.app.data.AppContainer
 import com.doze.app.data.ExclusionType
 import com.doze.app.data.normalizeArtistKey
@@ -468,15 +469,17 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
             categorySeed != null || artistStack.isNotEmpty() ||
             libraryPage != LibraryPage.MAIN
     ) {
+        // Top-most overlay first (see the zIndex values in the overlay stack):
+        // mix > album > category > artist > playlist > library page.
         when {
             showSettings -> showSettings = false
             showPlayer -> showPlayer = false
-            playlistId != null -> playlistId = null
             mixCollection != null -> mixCollection = null
             collectionSeed != null -> collectionSeed = null
             categorySeed != null -> categorySeed = null
-            libraryPage != LibraryPage.MAIN -> libraryPage = LibraryPage.MAIN
             artistStack.isNotEmpty() -> closeArtist()
+            playlistId != null -> playlistId = null
+            libraryPage != LibraryPage.MAIN -> libraryPage = LibraryPage.MAIN
         }
     }
 
@@ -514,11 +517,11 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
     }
 
     /**
-     * Opens the artist page for the player's artist line. Queue rows often lack
-     * artist refs, so a missing browseId is resolved from the local catalogue,
-     * then from a live search, before giving up.
+     * Opens the artist page for a name-only artist row (player line, playlist
+     * sheet). Queue rows often lack artist refs, so a missing browseId is
+     * resolved from the local catalogue, then from a live search, before giving up.
      */
-    fun openArtistFromPlayer(item: SongItem) {
+    fun openArtistResolving(item: SongItem) {
         showPlayer = false
         keyboardController?.hide()
         if (!item.browseId.isNullOrBlank()) {
@@ -590,17 +593,16 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
     }
 
     /**
-     * Block the current song: it leaves the queue (skipping to the next track)
-     * and can never be auto-queued or recommended again.
+     * Block [item] from taste everywhere. If it is in the queue it leaves
+     * (skipping when it is the current track); playlists are untouched.
      */
-    fun excludeCurrentSong() {
-        val index = connection.currentIndex
-        val item = connection.queueItems.getOrNull(index) ?: return
+    fun excludeSong(item: SongItem) {
         scope.launch {
             container.excludeSong(item)
             homeViewModel.refreshForYou()
         }
-        connection.removeFromQueue(index)
+        val index = connection.queueItems.indexOfFirst { it.id == item.id }
+        if (index >= 0) connection.removeFromQueue(index)
         showMessage("Excluded ${item.title}")
     }
 
@@ -775,8 +777,12 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
                 // Artist page: rendered INSIDE the Scaffold content so the bottom nav
                 // (Home · Library) stays visible and tappable, like Deezer.
                 // The app header is hidden while it is open (see topBar).
+                // z-order (see the zIndex values below): library < playlist < artist
+                // < category < album < mix, so a page opened FROM a playlist sits above
+                // it and Back unwinds top-first (playlist -> artist -> playlist).
                 AnimatedVisibility(
                     visible = artistSeed != null,
+                    modifier = Modifier.zIndex(3f),
                     enter = fadeIn(tween(220)) + slideInHorizontally(tween(300)) { it / 3 },
                     exit = fadeOut(tween(180)) + slideOutHorizontally(tween(260)) { it / 3 },
                 ) {
@@ -839,13 +845,15 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
 
                 // Every detail page lives inside the Scaffold content so the bottom
                 // nav stays visible (like the artist page); only the full player
-                // replaces it. Z-order here: artist < category < album < playlist.
+                // replaces it. Z-order (zIndex, not composition order): library page
+                // < playlist < artist < category < album < mix, so pages opened from
+                // a playlist stack above it and Back unwinds top-first.
 
                 // Category overlay (A2): above artist, below album. Artist taps close it first
                 // (artist page sits underneath in z-order), collection taps open the album above.
                 AnimatedVisibility(
                     visible = categorySeed != null,
-                    modifier = Modifier.blockTouchesBehind(),
+                    modifier = Modifier.zIndex(4f).blockTouchesBehind(),
                     enter = fadeIn(tween(220)) + slideInHorizontally(tween(300)) { it / 3 },
                     exit = fadeOut(tween(180)) + slideOutHorizontally(tween(260)) { it / 3 },
                 ) {
@@ -872,7 +880,7 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
                 // Album/remote-playlist collection overlay (A2): above category/artist.
                 AnimatedVisibility(
                     visible = collectionSeed != null,
-                    modifier = Modifier.blockTouchesBehind(),
+                    modifier = Modifier.zIndex(5f).blockTouchesBehind(),
                     enter = fadeIn(tween(220)) + slideInHorizontally(tween(300)) { it / 3 },
                     exit = fadeOut(tween(180)) + slideOutHorizontally(tween(260)) { it / 3 },
                 ) {
@@ -902,10 +910,11 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
                     }
                 }
 
-                // Local playlist detail overlay (A2): above album/category, below player.
+                // Local playlist detail overlay (A2): above the library page, below
+                // artist/category/album so pages opened FROM it stack on top.
                 AnimatedVisibility(
                     visible = playlistId != null,
-                    modifier = Modifier.blockTouchesBehind(),
+                    modifier = Modifier.zIndex(2f).blockTouchesBehind(),
                     enter = fadeIn(tween(220)) + slideInHorizontally(tween(300)) { it / 3 },
                     exit = fadeOut(tween(180)) + slideOutHorizontally(tween(260)) { it / 3 },
                 ) {
@@ -936,6 +945,28 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
                                 selectTab(Tab.SEARCH)
                             },
                             onShowMessage = { showMessage(it) },
+                            onPlayNext = { song ->
+                                connection.playNext(song)
+                                showMessage("Will play next: ${song.title}")
+                            },
+                            onAddToQueue = { song ->
+                                connection.addToQueue(song)
+                                showMessage("Added to queue: ${song.title}")
+                            },
+                            onAddToPlaylist = { pendingAddSong = it },
+                            onOpenArtist = { openArtistResolving(it) },
+                            onOpenAlbum = { collectionSeed = it },
+                            onExcludeSong = { excludeSong(it) },
+                            onExcludeArtist = { name, thumb -> excludeArtist(name, thumb) },
+                            likedIds = libraryViewModel.state.likedIds,
+                            onToggleLike = { song ->
+                                val wasLiked = song.id in libraryViewModel.state.likedIds
+                                libraryViewModel.toggleLike(song)
+                                showMessage(
+                                    if (wasLiked) "Removed ${song.title} from Liked"
+                                    else "Liked ${song.title}"
+                                )
+                            },
                         )
                     }
                 }
@@ -943,7 +974,7 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
                 // Locally assembled mix page (Your mix / Discover): above playlists, below the player.
                 AnimatedVisibility(
                     visible = mixCollection != null,
-                    modifier = Modifier.blockTouchesBehind(),
+                    modifier = Modifier.zIndex(6f).blockTouchesBehind(),
                     enter = fadeIn(tween(220)) + slideInHorizontally(tween(300)) { it / 3 },
                     exit = fadeOut(tween(180)) + slideOutHorizontally(tween(260)) { it / 3 },
                 ) {
@@ -1086,8 +1117,10 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
                         }
                     }
                 },
-                onOpenArtist = { openArtistFromPlayer(it) },
-                onExclude = { excludeCurrentSong() },
+                onOpenArtist = { openArtistResolving(it) },
+                onExclude = {
+                    connection.queueItems.getOrNull(connection.currentIndex)?.let { excludeSong(it) }
+                },
             )
         }
 

@@ -44,6 +44,17 @@ class RecommendationRankerTest {
         assertTrue(ranked.groupBy { it.song.artist }.values.all { it.size <= 2 })
     }
 
+    @Test
+    fun `shown but never played songs score lower`() {
+        val profile = TasteProfile(heavilyShownUnplayedSongIds = setOf("a"))
+        val ranker = RecommendationRanker(profile)
+        val shown = RecommendationCandidate(song("a", "X"), CandidateSource.RELATED)
+        val fresh = RecommendationCandidate(song("b", "X"), CandidateSource.RELATED)
+        assertTrue(ranker.score(shown) < ranker.score(fresh))
+        // Exactly the 0.5 penalty, with no randomness involved.
+        assertEquals(ranker.score(fresh) / 2.0, ranker.score(shown), 1e-9)
+    }
+
     @Test(timeout = 5_000)
     fun `recently played songs are excluded`() {
         val profile = TasteProfile(recentSongIds = setOf("a"))

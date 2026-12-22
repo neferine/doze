@@ -34,11 +34,27 @@ class RecommendationEngine(private val container: AppContainer) {
     ): ForYouResult {
         val profile = tasteProfile.compute()
         val rules = container.exclusionRules()
-        val seeds = seedSongs(profile, SEED_COUNT)
+        val likedSongs = runCatching { container.likeDao.observeLikedSongs().first() }
+            .getOrDefault(emptyList())
+            .map { it.toSongItem() }
+        val playedSongs = profile.songScores.entries
+            .sortedByDescending { it.value }
+            .mapNotNull { (songId, _) -> profile.songItems[songId] }
+        val seeds = (likedSongs + playedSongs).distinctBy { it.id }.take(SEED_COUNT)
         val candidates = LinkedHashMap<String, RecommendationCandidate>()
 
-        // Familiar: already-liked and most-played songs, shown directly.
-        familiarSongs(profile).take(FAMILIAR_DIRECT).forEach { song ->
+        // Familiar: liked and most-played songs the ranker would actually keep.
+        // Recent/blocked/skip-heavy/non-positive songs are removed BEFORE the
+        // limit, so they can't consume the eight slots.
+        pickFamiliar(
+            liked = likedSongs,
+            played = playedSongs,
+            recentIds = profile.recentSongIds,
+            songScores = profile.songScores,
+            skipHeavyIds = profile.skipHeavySongIds,
+            blocked = { rules.excludes(it) },
+            limit = FAMILIAR_DIRECT,
+        ).forEach { song ->
             candidates.putIfAbsent(
                 song.id,
                 RecommendationCandidate(
@@ -71,7 +87,7 @@ class RecommendationEngine(private val container: AppContainer) {
         val experimentalSeed = longTailSeed(profile)
         if (experimentalSeed != null) {
             radio(experimentalSeed.id)
-                .filter { normalizeArtistKey(it.artist) !in profile.artistScores }
+                .filter { normalizeArtistKey(it.artist) !in profile.knownArtistKeys }
                 .take(EXPERIMENTAL_POOL)
                 .forEach { item ->
                     candidates.putIfAbsent(
@@ -86,7 +102,7 @@ class RecommendationEngine(private val container: AppContainer) {
                 }
         }
         explore
-            .filter { normalizeArtistKey(it.artist) !in profile.artistScores }
+            .filter { normalizeArtistKey(it.artist) !in profile.knownArtistKeys }
             .take(EXPERIMENTAL_POOL)
             .forEach { item ->
                 candidates.putIfAbsent(
@@ -114,7 +130,7 @@ class RecommendationEngine(private val container: AppContainer) {
         return explore
             .filter { it.isPlayable }
             .filterNot { rules.excludes(it) }
-            .filter { normalizeArtistKey(it.artist) !in profile.artistScores }
+            .filter { normalizeArtistKey(it.artist) !in profile.knownArtistKeys }
             .distinctBy { normalizeArtistKey(it.artist).ifBlank { it.id } }
             .take(limit)
     }
@@ -134,9 +150,6 @@ class RecommendationEngine(private val container: AppContainer) {
 
     suspend fun seedSongIds(limit: Int = 2): List<String> =
         seedSongs(tasteProfile.compute(), limit).map { it.id }
-
-    private suspend fun familiarSongs(profile: TasteProfile): List<SongItem> =
-        seedSongs(profile, Int.MAX_VALUE)
 
     private suspend fun seedSongs(profile: TasteProfile, limit: Int): List<SongItem> {
         val liked = runCatching { container.likeDao.observeLikedSongs().first() }
@@ -195,7 +208,7 @@ class RecommendationEngine(private val container: AppContainer) {
     }
 
     companion object {
-        const val ALGORITHM_VERSION = 2
+        const val ALGORITHM_VERSION = 3
         private const val SEED_COUNT = 3
         private const val FAMILIAR_DIRECT = 8
         private const val EXPERIMENTAL_POOL = 12

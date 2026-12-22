@@ -45,7 +45,6 @@ class RecommendationRanker(
         val eligible = candidates
             .filter { it.song.id.isNotBlank() && it.song.isPlayable }
             .filter { it.song.id !in profile.recentSongIds }
-            .filter { it.song.id !in profile.dislikedSongIds }
             .filter { it.song.id !in profile.skipHeavySongIds }
             .distinctBy { it.song.id }
         if (eligible.isEmpty()) return emptyList()
@@ -82,7 +81,6 @@ class RecommendationRanker(
     fun rankRadio(candidates: List<SongItem>, limit: Int): List<SongItem> {
         val eligible = candidates
             .filter { it.id.isNotBlank() && it.isPlayable }
-            .filter { it.id !in profile.dislikedSongIds }
             .distinctBy { it.id }
         val pool = eligible.map {
             RecommendationCandidate(it, CandidateSource.RELATED) to
@@ -120,7 +118,8 @@ class RecommendationRanker(
         return out
     }
 
-    private fun score(candidate: RecommendationCandidate): Double {
+    /** Internal for the deterministic penalty test; the ranker is the only production caller. */
+    internal fun score(candidate: RecommendationCandidate): Double {
         val song = candidate.song
         val artist = normalizeArtistKey(song.artist)
         val artistAffinity = artistNorm[artist] ?: 0.0
@@ -130,14 +129,23 @@ class RecommendationRanker(
         val discovery = 1.0 - familiarity
         // No impression data yet inside the ranker; Home's dedupe handles repeats.
         val freshness = 1.0
-        return WEIGHT_FAMILIAR * familiarity +
+        val base = WEIGHT_FAMILIAR * familiarity +
             WEIGHT_RELATED * relatedness +
             WEIGHT_DISCOVERY * discovery +
             WEIGHT_FRESHNESS * freshness
+        // Repeated exposure without a listen: lower the score so it stops
+        // crowding out songs the user might actually play.
+        return if (song.id in profile.heavilyShownUnplayedSongIds) {
+            base * SHOWN_UNPLAYED_PENALTY
+        } else {
+            base
+        }
     }
 
     private fun relatedness(candidate: RecommendationCandidate, artist: String): Double {
-        if (profile.artistScores.containsKey(artist)) {
+        // An artist is "known" only with a positive score: instant skips can
+        // zero an artist out, and that must not count as familiarity.
+        if (artist in profile.knownArtistKeys) {
             return 0.8 + 0.2 * (artistNorm[artist] ?: 0.0)
         }
         val coPlayed = profile.coPlay[candidate.song.id].orEmpty()
@@ -185,6 +193,9 @@ class RecommendationRanker(
         private const val FAMILIAR_SHARE = 0.6
         private const val RELATED_SHARE = 0.3
         private const val MAX_PER_ARTIST = 2
+
+        /** Score multiplier for songs shown on 3+ days without ever being played. */
+        private const val SHOWN_UNPLAYED_PENALTY = 0.5
         private const val WEIGHT_FAMILIAR = 0.45
         private const val WEIGHT_RELATED = 0.25
         private const val WEIGHT_DISCOVERY = 0.20

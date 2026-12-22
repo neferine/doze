@@ -32,6 +32,10 @@ object ReleaseNotes {
                     "honest update check when offline, blocked songs included in " +
                     "backups, the sleep timer following the track you're on, and " +
                     "playlist downloads running a few at a time.",
+                "Cleaner playlist page: a downloaded check on every row (ring " +
+                    "while queued), a header download arc that becomes a check, " +
+                    "a 3-dot song menu, and swipe to remove - no drag handle " +
+                    "(the queue still reorders).",
             ),
         ),
         ReleaseNote(

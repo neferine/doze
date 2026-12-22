@@ -234,6 +234,12 @@ object ExclusionType {
     const val ARTIST = "ARTIST"
 }
 
+/** One recommendation impression timestamp, for distinct-day counting. */
+data class SongImpressionRow(
+    val songId: String,
+    val shownAtMs: Long,
+)
+
 /** Downloads list row: download columns joined with song metadata. */
 data class DownloadedSongRow(
     val songId: String,
@@ -537,6 +543,10 @@ interface RecommendationImpressionDao {
 
     @Query("SELECT DISTINCT songId FROM recommendation_impressions WHERE shownAtMs >= :sinceMs")
     suspend fun songIdsSince(sinceMs: Long): List<String>
+
+    /** Raw impression timestamps in the window: distinct days are counted in Kotlin. */
+    @Query("SELECT songId, shownAtMs FROM recommendation_impressions WHERE shownAtMs >= :sinceMs")
+    suspend fun impressionsSince(sinceMs: Long): List<SongImpressionRow>
 
     @Query("DELETE FROM recommendation_impressions")
     suspend fun clearAll()

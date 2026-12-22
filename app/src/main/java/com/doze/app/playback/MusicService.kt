@@ -22,6 +22,11 @@ import com.doze.app.data.AppContainer
 import com.doze.app.data.DozeDatabase
 import com.doze.app.data.ListeningSessionEntity
 import com.doze.app.data.PlayEventEntity
+import com.doze.app.data.SessionTransition
+import com.doze.app.data.SkipDirection
+import com.doze.app.data.minimumSessionMs
+import com.doze.app.data.sessionEndReason
+import com.doze.app.data.skipDirection
 import com.doze.core.SongItem
 import com.doze.core.completionPercent
 import com.google.common.util.concurrent.Futures
@@ -68,6 +73,8 @@ class MusicService : MediaLibraryService() {
     private var statsStartedAtMs: Long = 0
     private var statsHadError = false
     private var statsIsReplay = false
+    /** Timeline index of the current item, to tell forward and backward changes apart. */
+    private var statsItemIndex: Int = -1
     private var lastFinishedSongId: String? = null
     private var lastFinishedAtMs: Long = 0
 
@@ -207,6 +214,9 @@ class MusicService : MediaLibraryService() {
         override fun onIsPlayingChanged(playing: Boolean) {
             if (playing) {
                 statsSegmentStartMs = System.currentTimeMillis()
+                // Playback resumed (a retry after an error succeeded): the listen
+                // recovered, so it must not be saved as ERROR later.
+                statsHadError = false
             } else {
                 accumulateSegment()
             }
@@ -219,7 +229,7 @@ class MusicService : MediaLibraryService() {
             if (reason == androidx.media3.common.Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED &&
                 newId != null && newId == statsSongId
             ) return
-            finishCurrentSong(reason)
+            finishCurrentSong(reason, directionOf(statsItemIndex))
             beginSession(mediaItem, reason)
         }
 
@@ -229,13 +239,42 @@ class MusicService : MediaLibraryService() {
                 player?.duration?.takeIf { it > 0 && it != androidx.media3.common.C.TIME_UNSET }
                     ?.let { statsTrackDurationMs = it }
             }
-            if (state == androidx.media3.common.Player.STATE_ENDED) finishCurrentSong(null)
+            if (state == androidx.media3.common.Player.STATE_ENDED) {
+                finishCurrentSong(null, SkipDirection.UNKNOWN)
+            }
         }
 
         override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
             // An auto-skip after an error is not a user skip: never a negative taste signal.
             statsHadError = true
         }
+    }
+
+    /** Media3 transition reason in plain terms. */
+    private fun sessionTransition(reason: Int?): SessionTransition = when (reason) {
+        androidx.media3.common.Player.MEDIA_ITEM_TRANSITION_REASON_AUTO -> SessionTransition.AUTO
+        androidx.media3.common.Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT -> SessionTransition.REPEAT
+        androidx.media3.common.Player.MEDIA_ITEM_TRANSITION_REASON_SEEK -> SessionTransition.SEEK
+        androidx.media3.common.Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED ->
+            SessionTransition.PLAYLIST_CHANGED
+        null -> SessionTransition.NONE
+        else -> SessionTransition.OTHER
+    }
+
+    /**
+     * Direction of the item change in playback order. The timeline's next/previous
+     * indices already apply shuffle and repeat, so a shuffle jump to a lower index
+     * is still forward and repeat-all wraps both ways are classified correctly.
+     */
+    private fun directionOf(oldIndex: Int): SkipDirection {
+        val p = player ?: return SkipDirection.UNKNOWN
+        val timeline = p.currentTimeline
+        if (timeline.isEmpty || oldIndex < 0) return SkipDirection.UNKNOWN
+        val next = timeline.getNextWindowIndex(oldIndex, p.repeatMode, p.shuffleModeEnabled)
+            .takeIf { it != androidx.media3.common.C.INDEX_UNSET }
+        val previous = timeline.getPreviousWindowIndex(oldIndex, p.repeatMode, p.shuffleModeEnabled)
+            .takeIf { it != androidx.media3.common.C.INDEX_UNSET }
+        return skipDirection(oldIndex, p.currentMediaItemIndex, next, previous)
     }
 
     /** Start tracking the item that just became current. */
@@ -252,6 +291,7 @@ class MusicService : MediaLibraryService() {
         statsThumbnail = metadata.artworkUri?.toString()
         statsArtistBrowseId = metadata.extras?.getString(PlayerConnection.EXTRA_ARTIST_BROWSE_ID)
         statsTrackDurationMs = metadata.extras?.getLong(PlayerConnection.EXTRA_DURATION_MS, 0L) ?: 0L
+        statsItemIndex = player?.currentMediaItemIndex ?: -1
         statsAccumulatedMs = 0
         statsStartedAtMs = System.currentTimeMillis()
         statsHadError = false
@@ -269,13 +309,16 @@ class MusicService : MediaLibraryService() {
     }
 
     /**
-     * Persist the session that just ended (if anything was heard) and keep the legacy
+     * Persist the session that just ended (if it was long enough) and keep the legacy
      * >= 30 s play event for Library stats. [transitionReason] is the Media3 reason when
      * called from a media-item transition, null when playback ended or the service is
-     * being destroyed. The reason is what separates a natural end from a skip, a queue
-     * edit, a repeat (replay) and an error auto-skip.
+     * being destroyed. [direction] is the change's direction in PLAYBACK order (shuffle
+     * and repeat aware) - what separates a forward skip from Previous.
+     *
+     * Skips are saved from 1 s (instant dislike is taste evidence), everything else
+     * from 5 s. A recovered playback error is never saved as ERROR.
      */
-    private fun finishCurrentSong(transitionReason: Int?) {
+    private fun finishCurrentSong(transitionReason: Int?, direction: SkipDirection) {
         accumulateSegment()
         val songId = statsSongId ?: run {
             statsAccumulatedMs = 0
@@ -296,17 +339,21 @@ class MusicService : MediaLibraryService() {
         statsSongId = null
         statsAccumulatedMs = 0
         statsSegmentStartMs = null
-        if (total < 5_000L) return
-        lastFinishedSongId = songId
-        lastFinishedAtMs = endedAt
-        val endReason = when {
-            hadError -> "ERROR"
-            player?.playbackState == androidx.media3.common.Player.STATE_ENDED -> "COMPLETED"
-            transitionReason == androidx.media3.common.Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT -> "COMPLETED"
-            transitionReason == androidx.media3.common.Player.MEDIA_ITEM_TRANSITION_REASON_AUTO -> "COMPLETED"
-            transitionReason == androidx.media3.common.Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED -> "QUEUE_CHANGED"
-            transitionReason == androidx.media3.common.Player.MEDIA_ITEM_TRANSITION_REASON_SEEK -> "SKIPPED"
-            else -> "STOPPED"
+        statsItemIndex = -1
+        val endReason = sessionEndReason(
+            hadError = hadError,
+            stateEnded = player?.playbackState == androidx.media3.common.Player.STATE_ENDED,
+            transition = sessionTransition(transitionReason),
+            direction = direction,
+            sameSong = player?.currentMediaItem?.mediaId == songId,
+            listenedMs = total,
+        )
+        if (total < minimumSessionMs(endReason)) return
+        // Only a real listen marks the next play of the same song as a replay:
+        // an instant skip must not.
+        if (total >= 5_000L) {
+            lastFinishedSongId = songId
+            lastFinishedAtMs = endedAt
         }
         val session = ListeningSessionEntity(
             songId = songId,
@@ -401,7 +448,7 @@ class MusicService : MediaLibraryService() {
     override fun onDestroy() {
         destroying = true
         // Close any in-flight listening session before the stats scope is cancelled.
-        finishCurrentSong(null)
+        finishCurrentSong(null, SkipDirection.UNKNOWN)
         statsScope.cancel()
         session?.run { release() }
         player?.release()
