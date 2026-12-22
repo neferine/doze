@@ -53,12 +53,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
-import androidx.compose.material3.SwipeToDismissBox
-import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
-import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -118,6 +115,7 @@ import com.doze.app.ui.components.RepeatIcon
 import com.doze.app.ui.components.ShuffleIcon
 import com.doze.app.ui.components.SkipNextIcon
 import com.doze.app.ui.components.SkipPreviousIcon
+import com.doze.app.ui.components.SwipeToRemove
 import com.doze.app.ui.components.TimerIcon
 import com.doze.app.ui.components.blockTouchesBehind
 import com.doze.app.ui.components.rememberDominantColor
@@ -206,6 +204,7 @@ fun NowPlayingScreen(
                 .padding(horizontal = 20.dp, vertical = 12.dp)
         ) {
             PlayerTopBar(
+                context = queueContextLine(connection),
                 onClose = onClose,
                 onOpenQueue = { showQueue = true },
             )
@@ -293,12 +292,33 @@ fun NowPlayingScreen(
 }
 
 /**
- * Top bar of the player: collapse (down), the NOW PLAYING caption, and the
- * queue action. The queue's source label moved out of here (user request
- * 2026-12-22: it read like the song title and changed meaning per screen).
+ * Why this queue exists, as one honest line: the taste reason when Doze chose
+ * the song ("Because you listened to X"), otherwise the surface it came from
+ * ("Playing from <album/playlist/mix/search>"). Null when there is no context.
+ */
+private fun queueContextLine(connection: PlayerConnection): String? {
+    val label = connection.queueLabel?.trim()?.takeIf { it.isNotBlank() }
+    if (label != null) {
+        // Reason-style labels already read as sentences; source labels get a prefix.
+        return when {
+            label.startsWith("Because ") -> label
+            label.startsWith("More from ") -> label
+            else -> "Playing from $label"
+        }
+    }
+    // Legacy/restored queues may have lost their label. When the current track
+    // came from radio, its seed is the first queue item - name that artist.
+    val seedArtist = connection.queueItems.firstOrNull()?.artist?.takeIf { it.isNotBlank() }
+    return if (connection.currentIndex > 0 && seedArtist != null) "More from $seedArtist" else null
+}
+
+/**
+ * Top bar of the player: collapse (down), the NOW PLAYING caption with its
+ * source/reason line, and the queue action.
  */
 @Composable
 private fun PlayerTopBar(
+    context: String?,
     onClose: () -> Unit,
     onOpenQueue: () -> Unit,
 ) {
@@ -321,6 +341,15 @@ private fun PlayerTopBar(
                 style = MaterialTheme.typography.labelSmall,
                 color = Color.White.copy(alpha = 0.6f),
             )
+            if (context != null) {
+                Text(
+                    text = context,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color.White.copy(alpha = 0.8f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
         PressableIconButton(
             icon = QueueIcon,
@@ -1011,6 +1040,15 @@ private fun QueueSheet(connection: PlayerConnection, onDismiss: () -> Unit) {
                     }
                 }
             }
+            queueContextLine(connection)?.let { line ->
+                Text(
+                    text = line,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             Spacer(Modifier.height(8.dp))
 
             if (connection.queueItems.isEmpty()) {
@@ -1138,37 +1176,9 @@ private fun QueueSheet(connection: PlayerConnection, onDismiss: () -> Unit) {
                         if (editing) {
                             RowContent()
                         } else {
-                            val dismissState = rememberSwipeToDismissBoxState(
-                                confirmValueChange = { value ->
-                                    if (value == SwipeToDismissBoxValue.EndToStart) {
-                                        connection.removeFromQueue(index)
-                                    }
-                                    // The list update removes the row; never leave a
-                                    // dismissed-but-present row behind.
-                                    false
-                                },
-                            )
-                            SwipeToDismissBox(
-                                state = dismissState,
-                                enableDismissFromStartToEnd = false,
-                                backgroundContent = {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .background(
-                                                MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.6f),
-                                                RoundedCornerShape(12.dp),
-                                            )
-                                            .padding(horizontal = 20.dp),
-                                        contentAlignment = Alignment.CenterEnd,
-                                    ) {
-                                        Icon(
-                                            Icons.Filled.Clear,
-                                            contentDescription = "Remove",
-                                            tint = MaterialTheme.colorScheme.onErrorContainer,
-                                        )
-                                    }
-                                },
+                            SwipeToRemove(
+                                onRemove = { connection.removeFromQueue(index) },
+                                contentBackground = MaterialTheme.colorScheme.surfaceContainerLow,
                             ) { RowContent() }
                         }
                     }

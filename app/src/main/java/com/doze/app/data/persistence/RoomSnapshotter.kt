@@ -253,7 +253,7 @@ class RoomSnapshotter(
         /** Tables that mean "there is something worth backing up". */
         private val USER_DATA_TABLES = arrayOf(
             "likes", "follows", "liked_albums", "playlists", "playlist_songs",
-            "listening_sessions", "play_events", "downloads",
+            "listening_sessions", "play_events", "downloads", "taste_exclusions",
         )
     }
 }

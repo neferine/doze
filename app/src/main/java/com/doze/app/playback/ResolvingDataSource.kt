@@ -41,12 +41,15 @@ class ResolvingDataSource(
     private var currentItag: Int = 0
     /** Persona that served the current URL (diagnostics only, never logged with URLs). */
     private var currentClientName: String? = null
+    /** Personas that already failed for this open; retries rotate to the next one. */
+    private val triedPersonas = mutableSetOf<String>()
     private var position: Long = 0 // absolute position of the next byte to read
 
     private var limit: Long = UNSET_LONG // absolute end (exclusive) of this open, or UNSET
 
     override fun open(dataSpec: DataSpec): Long {
         closeQuietly()
+        triedPersonas.clear()
         val uri = dataSpec.uri
         return if (uri.scheme == "http" || uri.scheme == "https") {
             currentSongId = null
@@ -78,6 +81,7 @@ class ResolvingDataSource(
             val format = resolved.format // throws IOException with reason
             currentItag = format.itag
             currentClientName = resolved.clientName
+            resolved.clientName?.let { triedPersonas += it }
             val url = format.url ?: throw IOException("No playable stream URL for this song.")
             streamUrl = Uri.parse(url)
             position = dataSpec.position
@@ -218,11 +222,20 @@ class ResolvingDataSource(
                     )
                     if (attempt >= 2) windowSize = (windowSize / 4).coerceAtLeast(MIN_WINDOW_SIZE)
                     StreamResolver.evict(songId)
-                    val fresh = resolver.resolveStreamBlocking(songId)
+                    // Rotate personas: the same persona's fresh URL lands on the same
+                    // enforcing host and 403s identically (phone logs, 2026-12-22).
+                    val fresh = runCatching {
+                        resolver.resolveStreamBlocking(
+                            songId,
+                            excludeClientNames = triedPersonas.toSet(),
+                            requireItag = currentItag.takeIf { it > 0 },
+                        )
+                    }.getOrElse { throw e }
                     // Never splice a different format into the open stream: switching
                     // codec/bitrate mid-song decodes as noise from here on.
                     if (fresh.format.itag != currentItag) throw e
                     currentClientName = fresh.clientName
+                    fresh.clientName?.let { triedPersonas += it }
                     android.util.Log.w(
                         TAG,
                         "Retrying with fresh URL persona=$currentClientName at pos=$position",

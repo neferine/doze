@@ -178,7 +178,13 @@ fun HomeScreen(
                 )
                 Box(modifier = Modifier.alpha(if (state.forYouLoading) pulse else 1f)) {
                     ForYouPager(state.forYouItems) { index ->
-                        onPlayAndOpen(state.forYouItems, index, "For you")
+                        val song = state.forYouItems.getOrNull(index) ?: return@ForYouPager
+                        // One pick, not the whole grid: the radio continues from it.
+                        onPlayAndOpen(
+                            listOf(song),
+                            0,
+                            state.forYouReasons[song.id] ?: "For you",
+                        )
                     }
                 }
                 Spacer(Modifier.height(24.dp))
@@ -197,7 +203,8 @@ fun HomeScreen(
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     items(jumpBackItems) { item ->
                         CompactSongCard(item) {
-                            playOrNotify(jumpBackItems, indexIn(jumpBackItems, item), "Jump back in")
+                            // One pick; the radio continues from it.
+                            playOrNotify(listOf(item), 0, "Jump back in")
                         }
                     }
                 }

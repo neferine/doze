@@ -106,8 +106,9 @@ fun SearchResultsSection(
                     SearchFilter.ARTISTS,
                     SearchFilter.PLAYLISTS,
                 )
-                // Per-chip counts from the same rows the list renders.
-                val counts = remember(state.allResults) {
+                // Per-chip counts from the same rows the list renders. Keyed on
+                // artistSongs too: they arrive asynchronously and change Top's size.
+                val counts = remember(state.allResults, state.artistSongs) {
                     filterOptions.associateWith { state.resultsFor(it).size }
                 }
                 LazyRow(
@@ -151,11 +152,8 @@ fun SearchResultsSection(
                                 item = item,
                                 onClick = {
                                     if (item.isPlayable) {
-                                        // The Top view mixes entity rows: queue only playable songs.
-                                        val playable = visible.filter { it.isPlayable }
-                                        val at = playable.indexOfFirst { it.id == item.id }
-                                            .let { if (it >= 0) it else 0 }
-                                        onPlayItems(playable, at)
+                                        // One pick, not the whole result list.
+                                        onPlayItems(listOf(item), 0)
                                     } else {
                                         onNonPlayable(item)
                                     }

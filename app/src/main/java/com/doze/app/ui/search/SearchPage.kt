@@ -38,6 +38,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.doze.app.ui.components.ArtworkImage
 import com.doze.app.ui.components.MicIcon
+import com.doze.app.ui.components.SwipeToRemove
 import com.doze.app.ui.components.formatDurationMs
 import com.doze.core.SongItem
 
@@ -120,8 +121,8 @@ fun SearchPage(
                 state = state,
                 onPlayPrevious = onPlayItems,
                 onClearPrevious = { viewModel.clearPreviousSongs() },
-            )
-        } else {
+                onRemovePrevious = { viewModel.removePreviousSong(it) },
+            )        } else {
             SearchResultsSection(
                 viewModel = viewModel,
                 onPlayItems = onPlayItems,
@@ -140,6 +141,7 @@ private fun SearchIdlePanel(
     state: SearchUiState,
     onPlayPrevious: (List<SongItem>, Int) -> Unit,
     onClearPrevious: () -> Unit,
+    onRemovePrevious: (SongItem) -> Unit,
 ) {
     val hasPrevious = state.previousSongs.isNotEmpty()
     LazyColumn(
@@ -151,8 +153,12 @@ private fun SearchIdlePanel(
                 PanelSectionHeader("Recently played", actionLabel = "Clear", onAction = onClearPrevious)
             }
             val previous = state.previousSongs
-            itemsIndexed(previous.take(5)) { index, item ->
-                CompactSongRow(item) { onPlayPrevious(previous, index) }
+            itemsIndexed(previous.take(5), key = { _, item -> item.id }) { index, item ->
+                // One pick, not the whole list: the radio continues from it.
+                // Swipe left to drop it from the list.
+                SwipeToRemove(onRemove = { onRemovePrevious(item) }) {
+                    CompactSongRow(item) { onPlayPrevious(listOf(item), 0) }
+                }
             }
         }
     }

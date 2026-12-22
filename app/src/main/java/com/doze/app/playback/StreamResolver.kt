@@ -3,6 +3,7 @@ package com.doze.app.playback
 import com.doze.core.AudioFormat
 import com.doze.core.AudioQuality
 import com.doze.core.YouTube
+import com.doze.core.YouTubeClient
 import com.doze.core.pickAudioFormat
 import kotlinx.coroutines.runBlocking
 import java.io.IOException
@@ -31,16 +32,46 @@ class StreamResolver(
     )
 
     /** Resolve [songId] to a playable format or throw [IOException] with a plain-English reason. */
-    suspend fun resolve(songId: String): ResolvedStream {
+    suspend fun resolve(
+        songId: String,
+        excludeClientNames: Set<String> = emptySet(),
+        requireItag: Int? = null,
+    ): ResolvedStream {
         val now = System.currentTimeMillis()
         urlCache[songId]?.let { cached ->
-            if (now < cached.expiresAtMs) {
+            if (now < cached.expiresAtMs &&
+                excludeClientNames.none { it == cached.clientName } &&
+                (requireItag == null || cached.itag == requireItag)
+            ) {
                 return ResolvedStream(
                     AudioFormat(cached.itag, "audio/webm", 0, cached.url, contentLength = cached.contentLength),
                     cached.clientName,
                 )
             }
-            urlCache.remove(songId) // expired - refetch (absolute-expiry check, per spec)
+            urlCache.remove(songId) // expired or excluded - refetch (absolute-expiry check, per spec)
+        }
+        // Persona rotation (403 mid-stream): when the caller excludes the persona
+        // that just failed, walk the guest cascade persona by persona instead of
+        // letting YouTube.player stop at the first playable (failing) one again.
+        if (excludeClientNames.isNotEmpty() || requireItag != null) {
+            val personas = listOf(YouTubeClient.VISIONOS, YouTubeClient.ANDROID, YouTubeClient.ANDROID_VR)
+            for (persona in personas) {
+                if (persona.clientName in excludeClientNames) continue
+                val player = runCatching { youTube.player(songId, onlyClient = persona) }.getOrNull()
+                if (player == null || !player.isPlayable) continue
+                val formats = if (requireItag != null) {
+                    player.audioFormats.filter { it.itag == requireItag }
+                } else {
+                    player.audioFormats
+                }
+                val format = pickAudioFormat(formats, preferredItag[songId], qualityProvider()) ?: continue
+                if (requireItag != null && format.itag != requireItag) continue
+                preferredItag[songId] = format.itag
+                val expiresAt = player.absoluteExpiryMs(now) ?: (now + 5 * 60 * 1000L)
+                urlCache[songId] = CachedUrl(format.url!!, expiresAt, format.itag, format.contentLength, player.clientName)
+                return ResolvedStream(format, player.clientName)
+            }
+            throw IOException("This song isn't available right now. Try again or pick another song.")
         }
         val player = youTube.player(songId)
         if (!player.isPlayable) {
@@ -56,8 +87,12 @@ class StreamResolver(
     }
 
     /** Blocking bridge for ExoPlayer's loader thread (DataSource.open is synchronous). */
-    fun resolveStreamBlocking(songId: String): ResolvedStream = try {
-        runBlocking { resolve(songId) }
+    fun resolveStreamBlocking(
+        songId: String,
+        excludeClientNames: Set<String> = emptySet(),
+        requireItag: Int? = null,
+    ): ResolvedStream = try {
+        runBlocking { resolve(songId, excludeClientNames, requireItag) }
     } catch (e: IOException) {
         throw e
     } catch (e: Exception) {

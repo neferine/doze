@@ -18,6 +18,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.runBlocking
 import java.io.File
 import java.io.OutputStream
@@ -40,6 +42,13 @@ class Downloader(
     private val store: SafUserDataStore,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /**
+     * At most [MAX_CONCURRENT_DOWNLOADS] streams open at once: "Download playlist"
+     * queues every track in a burst, and a 100-track playlist must not open 100
+     * parallel network connections.
+     */
+    private val downloadSlots = Semaphore(MAX_CONCURRENT_DOWNLOADS)
 
     /** Song ids currently downloading (UI can show a spinner). */
     private val _inFlight = MutableStateFlow<Set<String>>(emptySet())
@@ -64,51 +73,53 @@ class Downloader(
         if (song.id.isBlank() || _inFlight.value.contains(song.id)) return
         _inFlight.value = _inFlight.value + song.id
         scope.launch {
-            try {
-                val existing = findLocal(song.id)
-                if (existing != null) {
-                    // File already on disk (e.g. the index row was lost): re-index, don't re-fetch.
-                    indexDownload(song, existing)
-                    return@launch
-                }
-                val format = resolver.resolve(song.id).format
-                val ext = if (format.mimeType.startsWith("audio/mp4")) "m4a" else "webm"
-                val name = "${song.id}.$ext"
-                val source = ResolvingDataSourceFactory(context, resolver) { id ->
-                    if (id == song.id) null else localSource(id)
-                }.createDataSource()
-                source.open(DataSpec(Uri.parse(song.id)))
-                var total = 0L
-                val writeBlock: (OutputStream) -> Unit = { out ->
-                    val buffer = ByteArray(64 * 1024)
-                    while (true) {
-                        val read = source.read(buffer, 0, buffer.size)
-                        if (read < 0) break
-                        out.write(buffer, 0, read)
-                        total += read
+            downloadSlots.withPermit {
+                try {
+                    val existing = findLocal(song.id)
+                    if (existing != null) {
+                        // File already on disk (e.g. the index row was lost): re-index, don't re-fetch.
+                        indexDownload(song, existing)
+                        return@withPermit
                     }
-                }
-                val saved: String? = try {
-                    if (store.isAvailable()) {
-                        if (store.writeDownload(name, format.mimeType, writeBlock)) name else null
+                    val format = resolver.resolve(song.id).format
+                    val ext = if (format.mimeType.startsWith("audio/mp4")) "m4a" else "webm"
+                    val name = "${song.id}.$ext"
+                    val source = ResolvingDataSourceFactory(context, resolver) { id ->
+                        if (id == song.id) null else localSource(id)
+                    }.createDataSource()
+                    source.open(DataSpec(Uri.parse(song.id)))
+                    var total = 0L
+                    val writeBlock: (OutputStream) -> Unit = { out ->
+                        val buffer = ByteArray(64 * 1024)
+                        while (true) {
+                            val read = source.read(buffer, 0, buffer.size)
+                            if (read < 0) break
+                            out.write(buffer, 0, read)
+                            total += read
+                        }
+                    }
+                    val saved: String? = try {
+                        if (store.isAvailable()) {
+                            if (store.writeDownload(name, format.mimeType, writeBlock)) name else null
+                        } else {
+                            writeLegacyFile(name, writeBlock)
+                        }
+                    } finally {
+                        runCatching { source.close() }
+                    }
+                    if (saved != null) {
+                        indexDownload(song, saved, total)
+                        _events.emit("Downloaded ${song.title}")
                     } else {
-                        writeLegacyFile(name, writeBlock)
+                        android.util.Log.w(TAG, "Download write failed for song=${song.id}")
+                        _events.emit("Download failed: ${song.title}")
                     }
-                } finally {
-                    runCatching { source.close() }
-                }
-                if (saved != null) {
-                    indexDownload(song, saved, total)
-                    _events.emit("Downloaded ${song.title}")
-                } else {
-                    android.util.Log.w(TAG, "Download write failed for song=${song.id}")
+                } catch (e: Exception) {
+                    android.util.Log.w(TAG, "Download failed for song=${song.id}: ${e.message}", e)
                     _events.emit("Download failed: ${song.title}")
+                } finally {
+                    _inFlight.value = _inFlight.value - song.id
                 }
-            } catch (e: Exception) {
-                android.util.Log.w(TAG, "Download failed for song=${song.id}: ${e.message}", e)
-                _events.emit("Download failed: ${song.title}")
-            } finally {
-                _inFlight.value = _inFlight.value - song.id
             }
         }
     }
@@ -237,6 +248,9 @@ class Downloader(
 
     companion object {
         private const val TAG = "Downloader"
+
+        /** Concurrent download streams (playlist downloads queue many at once). */
+        private const val MAX_CONCURRENT_DOWNLOADS = 3
 
         /** Legacy private directory for downloaded audio. */
         fun legacyStreamsDir(context: Context): File = File(context.filesDir, "streams")

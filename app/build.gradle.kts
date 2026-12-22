@@ -26,8 +26,8 @@ android {
         targetSdk = 35
         // 1.6.0: persistent user data - SAF backup/restore of library + settings,
         // downloads kept in the same folder, Auto Backup rules.
-        versionCode = 10
-        versionName = "1.7.0"
+        versionCode = 12
+        versionName = "1.7.2"
     }
 
     signingConfigs {

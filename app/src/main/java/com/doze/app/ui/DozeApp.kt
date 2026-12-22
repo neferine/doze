@@ -95,6 +95,7 @@ import com.doze.app.ui.search.SearchViewModel
 import com.doze.app.ui.settings.SettingsScreen
 import com.doze.app.ui.updater.UpdateDialog
 import com.doze.app.ui.updater.WhatsNewDialog
+import com.doze.app.updater.UpdateCheckResult
 import com.doze.app.updater.UpdateChecker
 import com.doze.app.updater.UpdateInfo
 import com.doze.app.updater.UpdateManager
@@ -340,14 +341,28 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
         scope.launch {
             if (!manual && !container.checkUpdatesAtLaunch()) return@launch
             if (!manual && !container.shouldCheckForUpdates()) return@launch
-            val info = withContext(Dispatchers.IO) {
-                runCatching { UpdateChecker.check() }.getOrNull()
+            val result = withContext(Dispatchers.IO) {
+                runCatching { UpdateChecker.check() }.getOrElse {
+                    UpdateCheckResult.Failed("Couldn't check for updates. Check your connection.")
+                }
             }
-            container.markUpdateChecked()
-            val dismissed = container.dismissedUpdateVersion()
-            when {
-                info == null -> if (manual) showFloater("You're on the latest version")
-                manual || info.versionName != dismissed -> availableUpdate = info
+            when (result) {
+                // A failed check is not "up to date": say so, and don't mark it checked
+                // so the next launch retries instead of waiting out the interval.
+                is UpdateCheckResult.Failed -> {
+                    if (manual) showFloater(result.message, isError = true)
+                }
+                UpdateCheckResult.UpToDate -> {
+                    container.markUpdateChecked()
+                    if (manual) showFloater("You're on the latest version")
+                }
+                is UpdateCheckResult.Available -> {
+                    container.markUpdateChecked()
+                    val dismissed = container.dismissedUpdateVersion()
+                    if (manual || result.info.versionName != dismissed) {
+                        availableUpdate = result.info
+                    }
+                }
             }
         }
     }
@@ -412,8 +427,15 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
     // queue paused at its saved position; while a queue exists, keep a snapshot on disk.
     LaunchedEffect(connection.controller) {
         val c = connection.controller ?: return@LaunchedEffect
-        if (c.mediaItemCount == 0) {
-            container.savedQueue()?.let { connection.restoreQueue(it) }
+        val saved = container.savedQueue()
+        if (saved != null) {
+            if (c.mediaItemCount == 0) {
+                connection.restoreQueue(saved)
+            } else {
+                // A fresh connection attached to a live queue (activity recreation):
+                // recover the origin label instead of later overwriting it with null.
+                connection.restoreQueueLabel(saved.label)
+            }
         }
         var hadQueue = connection.hasQueue
         while (true) {
@@ -425,6 +447,19 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
                 hadQueue = false
                 container.clearSavedQueue()
             }
+        }
+    }
+
+    // Persist immediately whenever the queue or its origin changes, so the label
+    // survives process death instead of waiting for the 10-second snapshot loop.
+    LaunchedEffect(connection.queueItems, connection.currentIndex, connection.queueLabel) {
+        if (connection.hasQueue && connection.queueItems.isNotEmpty()) {
+            container.saveQueue(
+                connection.queueItems,
+                connection.currentIndex,
+                connection.positionMs(),
+                connection.queueLabel,
+            )
         }
     }
     BackHandler(
@@ -462,7 +497,7 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
         if (tapped?.isPlayable == true) {
             connection.playItems(items, index, label = label)
         } else {
-            showMessage("Album and playlist pages are coming in the next phase.")
+            showMessage("This item can't be played.")
         }
     }
 
@@ -474,7 +509,7 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
                 artistStack = artistStack + item
             }
         } else {
-            showMessage("Album and playlist pages are coming in the next phase.")
+            showMessage("This artist page is unavailable.")
         }
     }
 
@@ -519,9 +554,9 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
             ItemKind.ARTIST -> openArtist(item)
             ItemKind.ALBUM, ItemKind.SINGLE, ItemKind.EP, ItemKind.PLAYLIST -> {
                 if (!item.browseId.isNullOrBlank()) collectionSeed = item
-                else showMessage("Album and playlist pages are coming in the next phase.")
+                else showMessage("This page is unavailable.")
             }
-            else -> showMessage("Album and playlist pages are coming in the next phase.")
+            else -> showMessage("This item can't be played.")
         }
     }
 
@@ -534,7 +569,7 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
         }
     }
 
-    val nonPlayableMessage = "Album and playlist pages are coming in the next phase."
+    val nonPlayableMessage = "This item can't be played."
 
     /**
      * Plays a song tapped in search: remembers it and opens the full player over

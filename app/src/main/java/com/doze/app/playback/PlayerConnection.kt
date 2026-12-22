@@ -19,6 +19,7 @@ import com.doze.core.highResArtworkUrl
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -59,6 +60,13 @@ class PlayerConnection {
     var queueLabel by mutableStateOf<String?>(null)
         private set
 
+    /** Restores a saved queue label when connecting to a queue that already exists. */
+    fun restoreQueueLabel(label: String?) {
+        if (queueLabel.isNullOrBlank() && !label.isNullOrBlank()) {
+            queueLabel = label
+        }
+    }
+
     /** Sleep timer deadline (epoch ms); 0 = off. Shown in the queue sheet. */
     var sleepTimerEndsAtMs by mutableStateOf(0L)
         private set
@@ -66,6 +74,9 @@ class PlayerConnection {
     /** Sleep timer in "end of track" mode: pauses when the current track finishes. */
     var sleepTimerEndOfTrack by mutableStateOf(false)
         private set
+
+    /** Polling job behind [sleepTimerEndOfTrack]; cancelled by any timer change. */
+    private var sleepEndOfTrackJob: Job? = null
 
     private var controllerFuture: ListenableFuture<MediaController>? = null
 
@@ -236,6 +247,16 @@ class PlayerConnection {
             lastSeekTargetMs = 0L
             // Natural completion (not an error-skip SEEK) re-arms the skip budget.
             if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) consecutiveErrorSkips = 0
+            // "End of track": the armed track actually finished. A user skip (SEEK)
+            // is not an end - the polling job re-arms on the new track instead.
+            if (sleepTimerEndOfTrack &&
+                (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO ||
+                    reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT)
+            ) {
+                sleepEndOfTrackJob?.cancel()
+                controller?.pause()
+                sleepTimerEndOfTrack = false
+            }
             syncFrom(controller)
             maybeExtendQueue()
         }
@@ -291,6 +312,14 @@ class PlayerConnection {
                     emptyList()
                 },
             )
+        }
+        // Recover the queue origin from the seed item's extras when this
+        // connection attached to an already-playing queue (new activity/process).
+        if (queueLabel.isNullOrBlank()) {
+            val embedded = (0 until c.mediaItemCount)
+                .firstNotNullOfOrNull { c.getMediaItemAt(it).mediaMetadata.extras?.getString(EXTRA_ORIGIN_LABEL) }
+                ?.takeIf { it.isNotBlank() }
+            if (embedded != null) queueLabel = embedded
         }
     }
 
@@ -384,7 +413,7 @@ class PlayerConnection {
         val tapped = items.getOrNull(startIndex) ?: return
         val adjustedIndex = playable.indexOfFirst { it.id == tapped.id }
         if (adjustedIndex < 0) return
-        c.setMediaItems(playable.map { it.toMediaItem() }, adjustedIndex, 0)
+        c.setMediaItems(playable.map { it.toMediaItem(originLabel = label) }, adjustedIndex, 0)
         c.setShuffleModeEnabled(startShuffled)
         onFirstPlayRequest?.invoke()
         c.prepare()
@@ -405,7 +434,7 @@ class PlayerConnection {
         queueLabel = saved.label
         val index = saved.index.coerceIn(0, playable.size - 1)
         val position = saved.positionMs.coerceAtLeast(0L)
-        c.setMediaItems(playable.map { it.toMediaItem() }, index, position)
+        c.setMediaItems(playable.map { it.toMediaItem(originLabel = saved.label) }, index, position)
         c.prepare()
         android.util.Log.i(
             "PlayerConnection",
@@ -481,6 +510,7 @@ class PlayerConnection {
 
     /** Pause playback after [minutes]; replaces any running timer. */
     fun setSleepTimer(minutes: Int) {
+        sleepEndOfTrackJob?.cancel()
         val deadline = System.currentTimeMillis() + minutes * 60_000L
         sleepTimerEndsAtMs = deadline
         sleepTimerEndOfTrack = false
@@ -494,22 +524,41 @@ class PlayerConnection {
         }
     }
 
-    /** Pause when the current track ends (Spotify's "End of track"). */
+    /**
+     * Pause when the current track ends (Spotify's "End of track").
+     *
+     * The remaining time is re-read every tick instead of computed once:
+     * a seek changes it, and a skip moves the timer to the new track rather
+     * than pausing it part-way through at the old track's deadline. Natural
+     * advances (auto/repeat) are handled in the player listener, which fires
+     * even when the final tick misses the exact end.
+     */
     fun setSleepTimerEndOfTrack() {
+        sleepEndOfTrackJob?.cancel()
         sleepTimerEndsAtMs = 0
         sleepTimerEndOfTrack = true
-        scope.launch {
-            val c = controller ?: return@launch
-            val remaining = c.duration - c.currentPosition
-            if (remaining > 0) delay(remaining)
-            if (sleepTimerEndOfTrack) {
-                c.pause()
-                sleepTimerEndOfTrack = false
+        sleepEndOfTrackJob = scope.launch {
+            while (sleepTimerEndOfTrack) {
+                val c = controller ?: break
+                val id = c.currentMediaItem?.mediaId ?: break
+                // Inner loop ends on a track change (skip), then re-arms above.
+                while (sleepTimerEndOfTrack && c.currentMediaItem?.mediaId == id) {
+                    val duration = c.duration
+                    val remaining = if (duration > 0) duration - c.currentPosition else Long.MAX_VALUE
+                    if (remaining <= 400) {
+                        c.pause()
+                        sleepTimerEndOfTrack = false
+                        return@launch
+                    }
+                    delay(minOf(400L, remaining))
+                }
             }
         }
     }
 
     fun clearSleepTimer() {
+        sleepEndOfTrackJob?.cancel()
+        sleepEndOfTrackJob = null
         sleepTimerEndsAtMs = 0
         sleepTimerEndOfTrack = false
     }
@@ -572,6 +621,7 @@ class PlayerConnection {
         const val EXTRA_ARTIST_BROWSE_ID = "doze_artist_browse_id"
         const val EXTRA_ARTIST_NAME = "doze_artist_name"
         const val EXTRA_DURATION_MS = "doze_duration_ms"
+        const val EXTRA_ORIGIN_LABEL = "doze_origin_label"
 
         /** Append radio tracks when this close to the end of the queue. */
         const val RADIO_PREFETCH_DISTANCE = 3
@@ -580,7 +630,7 @@ class PlayerConnection {
         const val RADIO_BATCH = 25
 
         /** SongItem -> MediaItem with fake uri = songId (resolver intercepts), metadata for UI/notification. */
-        fun SongItem.toMediaItem(): MediaItem = MediaItem.Builder()
+        fun SongItem.toMediaItem(originLabel: String? = null): MediaItem = MediaItem.Builder()
             .setMediaId(id)
             .setCustomCacheKey(id)
             .setUri(id)
@@ -601,6 +651,7 @@ class PlayerConnection {
                             bundle.putString(EXTRA_ARTIST_BROWSE_ID, ref.browseId)
                             bundle.putString(EXTRA_ARTIST_NAME, ref.name)
                         }
+                        originLabel?.takeIf { it.isNotBlank() }?.let { bundle.putString(EXTRA_ORIGIN_LABEL, it) }
                         durationMs?.let { bundle.putLong(EXTRA_DURATION_MS, it) }
                         if (!bundle.isEmpty) setExtras(bundle)
                     }

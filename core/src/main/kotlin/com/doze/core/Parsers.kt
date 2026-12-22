@@ -279,30 +279,62 @@ private fun parseTwoRowItem(item: JsonObject, sectionTitle: String?): SongItem? 
 }
 
 /**
- * Parse a `musicCardShelfRenderer` top card (search's main-result artist/album card). Without this
- * the exact artist a user searched for never appeared as a row (A1.1 fix). Only catalogue cards
- * (browse destination) are emitted: song top-cards carry a watch destination and no browseId —
- * emitting them would add a phantom unplayable duplicate of their `contents` song, which the
- * section walk parses separately right after the card anyway.
+ * Parse a `musicCardShelfRenderer` top card (search's main-result card). Without this
+ * the exact artist a user searched for never appeared as a row (A1.1 fix).
+ *
+ * Song cards must be emitted too: when YouTube promotes the original song to the
+ * top card, it may appear ONLY there (its `contents` rows are other songs — see
+ * the `search.json` fixture, where Rick Astley's original is card-only). Dropping
+ * song cards (no browseId) made exact title searches show only covers/live rows.
+ * The section walk dedupes by videoId, so a card song repeated in `contents`
+ * still appears exactly once, first.
  */
 private fun parseCardItem(card: JsonObject, sectionTitle: String?): SongItem? {
+    // Head only: signals from `contents` rows must not leak onto the card itself;
+    // the section walk parses those rows separately.
+    val head = JsonObject(card - "contents")
     val titleRuns = runsOf(card.get("title"))
     val subtitleRuns = runsOf(card.get("subtitle"))
-    val destBrowseId = titleRuns.firstOrNull { it.browseId != null }?.browseId ?: return null
-    val destPageType = titleRuns.firstOrNull { it.pageType != null }?.pageType
     val title = titleRuns.joinToString("") { it.text }.trim()
     if (title.isBlank()) return null
+    val subtitle = subtitleRuns.joinToString("") { it.text }
+    val thumbnail = card.obj("thumbnail")?.let { firstThumbnailUrl(it) } ?: firstThumbnailUrl(head)
+    val destBrowseId = titleRuns.firstOrNull { it.browseId != null }?.browseId
+    if (destBrowseId != null) {
+        // Catalogue card (artist/album/playlist destination).
+        val destPageType = titleRuns.firstOrNull { it.pageType != null }?.pageType
+        val raw = SongItem(
+            id = "",
+            title = title,
+            subtitle = subtitle,
+            thumbnailUrl = thumbnail,
+            browseId = destBrowseId,
+            badges = badgesOf(head),
+            artistRefs = artistRefsFrom(subtitleRuns),
+            sectionTitle = sectionTitle,
+            destinationPageType = destPageType,
+            browseParams = titleRuns.firstOrNull { it.browseId == destBrowseId }?.browseParams,
+        )
+        return raw.copy(kind = raw.classifiedKind)
+    }
+    // Playable song/video card: title run (or the card's onTap) carries a watch endpoint.
+    val videoId = titleRuns.firstOrNull { it.videoId != null }?.videoId
+        ?: firstVideoId(head.obj("onTap"))
+        ?: firstVideoId(card.get("title"))
+        ?: return null
+    val durationText = durationRegex.findAll(subtitle).lastOrNull()?.value
     val raw = SongItem(
-        id = "",
+        id = videoId,
         title = title,
-        subtitle = subtitleRuns.joinToString("") { it.text },
-        thumbnailUrl = card.obj("thumbnail")?.let { firstThumbnailUrl(it) } ?: firstThumbnailUrl(card),
-        browseId = destBrowseId,
-        badges = badgesOf(card),
+        subtitle = subtitle,
+        durationText = durationText,
+        thumbnailUrl = thumbnail,
+        browseId = null,
+        musicVideoType = firstStringValue(head, "musicVideoType"),
+        badges = badgesOf(head),
         artistRefs = artistRefsFrom(subtitleRuns),
+        durationMs = parseDurationMs(durationText),
         sectionTitle = sectionTitle,
-        destinationPageType = destPageType,
-        browseParams = titleRuns.firstOrNull { it.browseId == destBrowseId }?.browseParams,
     )
     return raw.copy(kind = raw.classifiedKind)
 }

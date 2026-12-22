@@ -28,13 +28,25 @@ class ParsersTest {
         assertTrue(items.filter { it.isPlayable }.all { it.id.matches(Regex("[A-Za-z0-9_-]{11}")) })
         assertTrue(items.all { it.title.isNotBlank() })
         assertTrue(items.any { it.title.contains("Never Gonna Give You Up") })
-        // Video rows carry durations; Song rows show plays instead — assert on the first playable row.
-        assertEquals("4:17", items.first { it.isPlayable }.durationText)
+        // The song top card is the first playable row (Rick Astley original, 3:34);
+        // the 4:17 video row that used to come first is still parsed after it.
+        assertEquals("lYBUbBu4W08", items.first { it.isPlayable }.id)
+        assertEquals("3:34", items.first { it.isPlayable }.durationText)
+        assertEquals("4:17", items.first { it.classifiedKind == ItemKind.VIDEO }.durationText)
+    }
+
+    @Test fun `search keeps a song top card that is not repeated as a row`() {
+        val first = parseSearch(fixture("search.json")).first()
+        assertEquals("lYBUbBu4W08", first.id)
+        assertEquals("Rick Astley", first.artist)
+        assertEquals("3:34", first.durationText)
+        assertEquals(ItemKind.SONG, first.classifiedKind)
+        assertTrue(first.isPlayableSong)
     }
 
     @Test fun `search filters and cleaned artist work`() {
         val items = parseSearch(fixture("search.json"))
-        assertEquals(5, filterCatalogItems(items, SearchFilter.SONGS).size)
+        assertEquals(6, filterCatalogItems(items, SearchFilter.SONGS).size) // 5 rows + the top card
         assertTrue(filterCatalogItems(items, SearchFilter.SONGS).all { it.typeLabel == "Song" })
         assertEquals(3, filterCatalogItems(items, SearchFilter.ALBUMS).size) // Singles in this fixture
         assertEquals(6, filterCatalogItems(items, SearchFilter.PLAYLISTS).size)

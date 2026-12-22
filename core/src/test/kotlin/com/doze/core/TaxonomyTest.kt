@@ -25,9 +25,9 @@ class TaxonomyTest {
 
     @Test fun `search fixture classifies every kind`() {
         val items = parseSearch(fixture("search.json"))
-        assertEquals(31, items.size)
+        assertEquals(32, items.size)
         val byKind = items.groupBy { it.classifiedKind }
-        assertEquals(5, byKind[ItemKind.SONG]?.size, "ATV Song rows")
+        assertEquals(6, byKind[ItemKind.SONG]?.size, "ATV Song rows + top card")
         assertEquals(6, byKind[ItemKind.VIDEO]?.size, "UGC/OFFICIAL_SOURCE video rows")
         assertEquals(3, byKind[ItemKind.EPISODE]?.size)
         assertEquals(5, byKind[ItemKind.ARTIST]?.size, "2 artists + 3 profiles")
@@ -41,27 +41,27 @@ class TaxonomyTest {
         val items = parseSearch(fixture("search.json"))
         for (surface in listOf(Surface.HOME, Surface.QUICK_PICKS, Surface.SEARCH_ALL, Surface.RADIO)) {
             val visible = items.recommendableOn(surface)
-            assertEquals(5, visible.size, "$surface")
+            assertEquals(6, visible.size, "$surface")
             assertTrue(visible.all { it.classifiedKind == ItemKind.SONG && it.isPlayableSong }, "$surface")
         }
         // Search tabs keep catalogue rows; podcast/episode/video rows stay hidden even there.
         val tab = items.recommendableOn(Surface.SEARCH_TAB)
-        assertEquals(5 + 5 + 6 + 3, tab.size)
+        assertEquals(6 + 5 + 6 + 3, tab.size)
         assertTrue(tab.none {
             it.classifiedKind in setOf(ItemKind.VIDEO, ItemKind.PODCAST, ItemKind.EPISODE, ItemKind.LIVE, ItemKind.MUSIC_VIDEO)
         })
-        assertEquals(5, filterCatalogItems(items, SearchFilter.ALL).size)
-        assertEquals(5, filterCatalogItems(items, SearchFilter.SONGS).size)
+        assertEquals(6, filterCatalogItems(items, SearchFilter.ALL).size)
+        assertEquals(6, filterCatalogItems(items, SearchFilter.SONGS).size)
         assertEquals(3, filterCatalogItems(items, SearchFilter.ALBUMS).size)
         assertFalse(items.first { it.classifiedKind == ItemKind.VIDEO }.isPlayableSong)
     }
 
     @Test fun `search rows capture durationMs and artist refs`() {
         val items = parseSearch(fixture("search.json"))
-        val video = items.first()
+        val video = items.first { it.classifiedKind == ItemKind.VIDEO }
         assertEquals("4:17", video.durationText)
         assertEquals(257_000L, video.durationMs)
-        val song = items.first { it.classifiedKind == ItemKind.SONG }
+        val song = items.drop(1).first { it.classifiedKind == ItemKind.SONG } // [0] is the top card
         assertEquals("Caitlin Myers", song.artistRefs.firstOrNull()?.name)
         assertTrue(song.artistRefs.first().browseId!!.startsWith("UC"))
         assertEquals("Caitlin Myers", song.artist)

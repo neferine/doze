@@ -87,7 +87,7 @@ class PersistenceCoordinator(
         val MIRRORED_TABLES = arrayOf(
             "play_events", "songs", "artists", "albums", "playlists", "playlist_songs",
             "likes", "follows", "downloads", "listening_sessions",
-            "recommendation_impressions", "liked_albums",
+            "recommendation_impressions", "liked_albums", "taste_exclusions",
         )
     }
 }

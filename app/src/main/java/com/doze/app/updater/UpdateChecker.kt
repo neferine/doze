@@ -14,6 +14,15 @@ data class UpdateInfo(
     val releaseUrl: String,
 )
 
+/** Outcome of one update check: a newer release, nothing newer, or the check itself failed. */
+sealed interface UpdateCheckResult {
+    data class Available(val info: UpdateInfo) : UpdateCheckResult
+    data object UpToDate : UpdateCheckResult
+
+    /** The check could not run (offline, server error) - NOT the same as UpToDate. */
+    data class Failed(val message: String) : UpdateCheckResult
+}
+
 /**
  * In-app updater backed by GitHub Releases of the public Doze repo.
  *
@@ -26,18 +35,29 @@ object UpdateChecker {
     const val REPO_NAME = "doze"
     private const val API_URL = "https://api.github.com/repos/$REPO_OWNER/$REPO_NAME/releases/latest"
 
-    /** The newest release when it is newer than [currentVersion], else null. Blocking: call on IO. */
-    fun check(currentVersion: String = BuildConfig.VERSION_NAME): UpdateInfo? {
-        val connection = (URL(API_URL).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 10_000
-            readTimeout = 15_000
-            setRequestProperty("Accept", "application/vnd.github+json")
-            setRequestProperty("User-Agent", "Doze/$currentVersion")
+    /** Check the newest release. Blocking: call on IO. */
+    fun check(currentVersion: String = BuildConfig.VERSION_NAME): UpdateCheckResult {
+        val connection = try {
+            (URL(API_URL).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 10_000
+                readTimeout = 15_000
+                setRequestProperty("Accept", "application/vnd.github+json")
+                setRequestProperty("User-Agent", "Doze/$currentVersion")
+            }
+        } catch (e: Exception) {
+            return UpdateCheckResult.Failed("Couldn't check for updates. Check your connection.")
         }
         try {
-            if (connection.responseCode != HttpURLConnection.HTTP_OK) return null
+            val code = connection.responseCode
+            if (code != HttpURLConnection.HTTP_OK) {
+                return UpdateCheckResult.Failed("Update check failed (HTTP $code).")
+            }
             val json = connection.inputStream.bufferedReader().use { it.readText() }
             return parseRelease(json, currentVersion)
+                ?.let { UpdateCheckResult.Available(it) }
+                ?: UpdateCheckResult.UpToDate
+        } catch (e: Exception) {
+            return UpdateCheckResult.Failed("Couldn't check for updates. Check your connection.")
         } finally {
             connection.disconnect()
         }

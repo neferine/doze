@@ -72,7 +72,14 @@ fun classifyFromSignals(item: SongItem): ItemKind {
         mv.endsWith("_OMV") || mv.contains("_OMV") -> return ItemKind.MUSIC_VIDEO
         mv.contains("UGC") -> return if (label == "Song") ItemKind.SONG else ItemKind.VIDEO
         mv.contains("OFFICIAL_SOURCE_MUSIC") ->
-            return if (label == "Video") ItemKind.VIDEO else ItemKind.MUSIC_VIDEO
+            // Label-provided audio vs video rows share this type; trust YouTube's
+            // own "Song"/"Video" subtitle label. Unlabeled rows stay MUSIC_VIDEO
+            // here (search may still surface them as song candidates).
+            return when (label) {
+                "Song" -> ItemKind.SONG
+                "Video" -> ItemKind.VIDEO
+                else -> ItemKind.MUSIC_VIDEO
+            }
         mv.contains("ATV") -> return ItemKind.SONG // official audio track (browse/search "Song" rows)
         mv.isNotBlank() && label == "Song" -> return ItemKind.SONG
     }
@@ -130,6 +137,6 @@ fun filterCatalogItems(items: List<SongItem>, filter: SearchFilter): List<SongIt
     SearchFilter.ALBUMS -> items.filter {
         it.classifiedKind in setOf(ItemKind.ALBUM, ItemKind.SINGLE, ItemKind.EP)
     }
-    SearchFilter.ARTISTS -> items.filter { it.classifiedKind == ItemKind.ARTIST }
+    SearchFilter.ARTISTS -> items.filter { it.classifiedKind == ItemKind.ARTIST && !it.isUserProfile }
     SearchFilter.PLAYLISTS -> items.filter { it.classifiedKind == ItemKind.PLAYLIST }
 }

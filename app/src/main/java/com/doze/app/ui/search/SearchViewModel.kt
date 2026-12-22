@@ -6,9 +6,13 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.doze.app.data.AppContainer
+import com.doze.core.ItemKind
 import com.doze.core.SearchFilter
 import com.doze.core.SongItem
+import com.doze.core.classifiedKind
 import com.doze.core.filterCatalogItems
+import com.doze.core.leadArtistId
+import com.doze.core.rankTopResults
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -31,30 +35,109 @@ data class SearchUiState(
     val error: String? = null,
     /** Songs actually clicked/played from previous searches, most recent first. */
     val previousSongs: List<SongItem> = emptyList(),
+    /** The lead artist's "Top songs", used to fill the Top view. */
+    val artistSongs: List<SongItem> = emptyList(),
 ) {
     val visibleResults: List<SongItem>
         get() = resultsFor(filter)
 
     /** One filter's rows, shared by the list and the chip counts. */
     fun resultsFor(filter: SearchFilter): List<SongItem> =
-        if (filter == SearchFilter.ALL) topResults() else filterCatalogItems(allResults, filter)
+        if (filter == SearchFilter.ALL) {
+            topResults()
+        } else if (filter == SearchFilter.SONGS) {
+            // Server order (popularity-aware); client re-sorting by exact title
+            // could push obscure covers above the original.
+            songCandidates()
+        } else {
+            filterCatalogItems(allResults, filter)
+        }
 
     /**
-     * "Top" is a mixed view (Spotify-style) of the kinds the app actually opens:
-     * the artist first, then albums, a playlist, and the songs - never videos or
-     * podcast rows (ADR-014 gates still apply per kind).
+     * Playable song rows for the Songs tab, in server order: classified Songs
+     * plus unlabeled OFFICIAL_SOURCE_MUSIC rows (label-provided audio the
+     * classifier leaves as MUSIC_VIDEO; Song-labelled ones already classify
+     * as SONG). Top (`rankTopResults`) uses classified Songs only.
      */
-    private fun topResults(): List<SongItem> {
-        val artists = filterCatalogItems(allResults, SearchFilter.ARTISTS)
-        val albums = filterCatalogItems(allResults, SearchFilter.ALBUMS)
-        val playlists = filterCatalogItems(allResults, SearchFilter.PLAYLISTS)
-        val songs = filterCatalogItems(allResults, SearchFilter.SONGS)
-        return buildList {
-            artists.firstOrNull()?.let { add(it) }
-            addAll(albums.take(2))
-            playlists.firstOrNull()?.let { add(it) }
-            addAll(songs.take(8))
-        }.distinctBy { "${it.id}|${it.browseId}|${it.title}" }
+    fun songCandidates(): List<SongItem> = allResults.filter {
+        it.classifiedKind == ItemKind.SONG ||
+            it.musicVideoType.orEmpty().contains("OFFICIAL_SOURCE_MUSIC")
+    }
+
+    /**
+     * "Top" (see core `rankTopResults`): lead song, its artist right under it,
+     * more of that artist's songs, then a few genuine matches, albums and one
+     * playlist. Karaoke/cover knock-offs and user profiles are hidden here
+     * (the Songs tab still lists everything).
+     */
+    private fun topResults(): List<SongItem> = rankTopResults(allResults, submittedQuery, artistSongs)
+}
+
+/**
+ * Artists the query most likely intends, most reliable first. Signals, in order:
+ * a completion suffix ("dark red steve lacy" for "dark red") that matches a real
+ * artist row or a song's artist field; an artist name typed inside the query;
+ * an artist row that owns song candidates. The raw first completion is NOT
+ * trusted alone — for "dark red" it is "dark red funk", and "funk" is no artist.
+ * A channel merely titled like the song ("Dark Red") is excluded as query-equal.
+ */
+private fun intendedArtistNames(
+    query: String,
+    suggestions: List<String>,
+    results: List<SongItem>,
+): List<String> {
+    val q = query.trim().lowercase()
+    if (q.isEmpty()) return emptyList()
+    val artistRows = results.filter { it.classifiedKind == ItemKind.ARTIST }
+    val resultArtists = results.map { it.artist.trim() }
+        .filter { it.isNotBlank() }
+        .distinctBy { it.lowercase() }
+    val suffixes = suggestions.mapNotNull { suggestion ->
+        val t = suggestion.trim()
+        if (t.lowercase().startsWith("$q ")) t.drop(q.length + 1).trim().takeIf { it.isNotBlank() }
+        else null
+    }
+    val out = mutableListOf<String>()
+    fun add(name: String) {
+        val n = name.trim()
+        if (n.isBlank() || n.equals(query.trim(), ignoreCase = true)) return
+        if (out.none { it.equals(n, ignoreCase = true) }) out += n
+    }
+    suffixes.filter { s -> artistRows.any { it.title.equals(s, ignoreCase = true) } }
+        .forEach { add(it) }
+    artistRows.filter { it.title.isNotBlank() && q.contains(it.title.lowercase()) }
+        .forEach { add(it.title) }
+    suffixes.filter { s -> resultArtists.any { it.equals(s, ignoreCase = true) } }
+        .forEach { add(it) }
+    resultArtists.filter { q.contains(it.lowercase()) }
+        .forEach { add(it) }
+    val candidateArtists = results.filter {
+        it.classifiedKind == ItemKind.SONG ||
+            it.musicVideoType.orEmpty().contains("OFFICIAL_SOURCE_MUSIC")
+    }.map { it.artist.lowercase() }.toSet()
+    artistRows.filter {
+        it.title.lowercase() in candidateArtists &&
+            !it.title.equals(query.trim(), ignoreCase = true)
+    }.forEach { add(it.title) }
+    artistRows.firstOrNull { !it.title.equals(query.trim(), ignoreCase = true) }
+        ?.let { add(it.title) }
+    return out
+}
+
+/** Song-candidate rows of [results]: classified Songs plus OFFICIAL_SOURCE_MUSIC rows. */
+private fun songCandidatesOf(results: List<SongItem>): List<SongItem> = results.filter {
+    it.classifiedKind == ItemKind.SONG ||
+        it.musicVideoType.orEmpty().contains("OFFICIAL_SOURCE_MUSIC")
+}
+
+/** Does [artist] own a candidate whose title matches the query minus the artist name? */
+private fun hasTitleSongFor(candidates: List<SongItem>, query: String, artist: String): Boolean {
+    val core = query.replace(artist, "", ignoreCase = true)
+        .replace(Regex("\\s+"), " ").trim().ifBlank { query.trim() }.lowercase()
+    if (core.isEmpty()) return false
+    return candidates.any { item ->
+        item.artist.equals(artist, ignoreCase = true) &&
+            item.title.trim().lowercase().let { t -> t == core || t.startsWith(core) || t.contains(core) }
     }
 }
 
@@ -86,7 +169,7 @@ class SearchViewModel(private val container: AppContainer) : ViewModel() {
         if (query.isBlank()) {
             // QA-13.2: a cleared query resets the filter to the default.
             state = state.copy(
-                suggestions = emptyList(), allResults = emptyList(),
+                suggestions = emptyList(), allResults = emptyList(), artistSongs = emptyList(),
                 liveLoading = false, liveFailed = false,
                 searched = false, submittedQuery = "", filter = SearchFilter.ALL,
             )
@@ -120,11 +203,68 @@ class SearchViewModel(private val container: AppContainer) : ViewModel() {
             }
             val all = result.getOrDefault(emptyList())
             state = state.copy(
-                allResults = all,
+                allResults = all, artistSongs = emptyList(),
                 liveLoading = false, liveFailed = false,
                 searched = true, submittedQuery = query,
             )
             hydrateResults(query, all)
+
+            // Fill Top with more songs by the lead artist (their "Top songs"
+            // shelf); arrives a moment after the first results. Best-effort:
+            // failure just leaves the search songs as the fill.
+            val artistId = leadArtistId(all)
+            if (artistId != null) {
+                val top = runCatching { container.youTube.browseSections(artistId) }
+                    .getOrDefault(emptyList())
+                    .firstOrNull { it.title.equals("Top songs", ignoreCase = true) }?.items.orEmpty()
+                if (state.submittedQuery == query && top.isNotEmpty()) {
+                    state = state.copy(artistSongs = top)
+                }
+            }
+
+            // Artist-assisted exact search (safety net): the top-card parser fix
+            // normally surfaces the original directly, but the mixed API response
+            // still varies by session. When the intended artist (scored signals in
+            // intendedArtistNames — never the raw first completion) has no
+            // title-matching song, re-search "<query> <artist>" once and merge.
+            // Skipped for artist-name queries, which Top already pins correctly.
+            val queryIsArtist = all.any {
+                it.classifiedKind == ItemKind.ARTIST &&
+                    it.title.equals(query.trim(), ignoreCase = true)
+            }
+            if (!queryIsArtist && all.isNotEmpty()) {
+                var completions = state.suggestions
+                if (completions.none { it.trim().lowercase().startsWith("${query.trim().lowercase()} ") }) {
+                    val fetched = runCatching { container.youTube.searchSuggestions(query) }
+                        .getOrDefault(emptyList())
+                        .map { it.trim() }
+                        .filter { it.isNotBlank() && !it.equals(query.trim(), ignoreCase = true) }
+                        .distinctBy { it.lowercase() }
+                        .take(6)
+                    if (state.query != query) return@launch
+                    if (fetched.isNotEmpty()) {
+                        completions = fetched
+                        state = state.copy(suggestions = fetched)
+                    }
+                }
+                var merged = all
+                for (artist in intendedArtistNames(query, completions, all).take(2)) {
+                    if (state.query != query) return@launch
+                    if (hasTitleSongFor(songCandidatesOf(merged), query, artist)) break
+                    if (query.lowercase().contains(artist.lowercase())) continue
+                    val extra = runCatching {
+                        container.youTube.search("$query $artist")
+                    }.getOrDefault(emptyList())
+                    if (state.query != query) return@launch
+                    if (extra.isEmpty()) continue
+                    merged = (merged + extra).distinctBy {
+                        "${it.id}|${it.browseId}|${it.title}|${it.artist}"
+                    }
+                    state = state.copy(allResults = merged)
+                    hydrateResults(query, merged)
+                    if (hasTitleSongFor(songCandidatesOf(merged), query, artist)) break
+                }
+            }
         }
     }
 
@@ -198,11 +338,18 @@ class SearchViewModel(private val container: AppContainer) : ViewModel() {
         viewModelScope.launch { container.clearPreviousSongs() }
     }
 
+    /** Remove one song from the "Recently played" list (swipe on the search page). */
+    fun removePreviousSong(song: SongItem) {
+        val updated = state.previousSongs.filterNot { it.id == song.id }
+        state = state.copy(previousSongs = updated)
+        viewModelScope.launch { container.savePreviousSongs(updated) }
+    }
+
     fun clearQuery() {
         liveSearchJob?.cancel()
         suggestionJob?.cancel()
         state = state.copy(
-            query = "", suggestions = emptyList(), allResults = emptyList(),
+            query = "", suggestions = emptyList(), allResults = emptyList(), artistSongs = emptyList(),
             liveLoading = false, liveFailed = false,
             searched = false, submittedQuery = "", error = null,
             filter = SearchFilter.ALL,
