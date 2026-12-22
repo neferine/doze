@@ -37,8 +37,6 @@ data class HomeUiState(
     /** Local playlists + collage thumbs (A2, live from Room for the home playlists shelf). */
     val playlists: List<PlaylistWithCount> = emptyList(),
     val previewThumbs: List<PlaylistPreviewThumb> = emptyList(),
-    /** Locally followed artist browseIds (boosts the artist tiles). */
-    val followedIds: Set<String> = emptySet(),
     /** Taste-ranked picks behind the mixes and the Your mix tile. */
     val forYouItems: List<SongItem> = emptyList(),
     val forYouLoading: Boolean = false,
@@ -49,10 +47,9 @@ data class HomeUiState(
     /** Normalized artist name -> browseId from the local artists catalogue. */
     val knownArtistIds: Map<String, String> = emptyMap(),
 ) {
-    /** Honest shelf subtitle: the strongest explanation, else the generic one. */
-    val forYouSubtitle: String
+    /** Honest shelf subtitle: the strongest explanation, or nothing when there is none. */
+    val forYouSubtitle: String?
         get() = forYouReasons.values.firstOrNull { it.startsWith("Because you listened to ") }
-            ?: "Built from what you play, like and follow"
 
     /** Distinct recent songs, newest first (Jump back in shelf). */
     val jumpBackItems: List<SongItem>
@@ -82,7 +79,7 @@ data class HomeUiState(
         get() = yourMixItems.takeIf { it.isNotEmpty() }?.let {
             MixCollection(
                 title = "Your mix",
-                subtitle = "Ranked from what you play, like and follow",
+                subtitle = "",
                 items = it,
                 coverUrls = it.mapNotNull { song -> song.thumbnailUrl }.distinct().take(4),
             )
@@ -93,25 +90,28 @@ data class HomeUiState(
         get() = discoverItems.takeIf { it.isNotEmpty() }?.let {
             MixCollection(
                 title = "Discover",
-                subtitle = "Artists outside your usual rotation",
+                subtitle = "",
                 items = it,
                 coverUrls = it.mapNotNull { song -> song.thumbnailUrl }.distinct().take(4),
             )
         }
 
     /**
-     * One tile per distinct artist from history + browse, followed artists first.
-     * Only artists with a known browseId are kept: every tile opens its artist page.
+     * One tile per artist actually listened to, most recently played first
+     * ([recentEvents] is already newest first). The browse feed is deliberately
+     * NOT a source: the top cards describe your listening, not YouTube's
+     * promotion - a fresh account shows no artist cards instead of feed artists
+     * wearing personal labels. Only artists with a known browseId are kept,
+     * because every tile opens its artist page.
      */
     val artistTiles: List<SongItem>
         get() {
             val seen = mutableSetOf<String>()
             val out = mutableListOf<SongItem>()
-            for (candidate in mostPlayedItems + jumpBackItems + browseItems) {
-                val name = candidate.artist.trim()
-                if (name.isEmpty() || !seen.add(name.lowercase())) continue
-                val browseId = candidate.artistRefs.firstOrNull()?.browseId
-                    ?: knownArtistIds[normalizeArtistKey(name)]
+            for (event in recentEvents) {
+                val name = event.subtitle.replace(Regex("""\s*-\s*Topic$"""), "").trim()
+                if (name.isEmpty() || !seen.add(normalizeArtistKey(name))) continue
+                val browseId = knownArtistIds[normalizeArtistKey(name)]
                     ?: browseItems.firstNotNullOfOrNull { browse ->
                         browse.artistRefs.firstOrNull {
                             it.name.equals(name, ignoreCase = true)
@@ -121,13 +121,13 @@ data class HomeUiState(
                 out += SongItem(
                     id = "",
                     title = name,
-                    thumbnailUrl = candidate.thumbnailUrl,
+                    thumbnailUrl = event.thumbnailUrl,
                     browseId = browseId,
                     kind = ItemKind.ARTIST,
                 )
                 if (out.size >= ARTIST_TILE_LIMIT) break
             }
-            return out.sortedByDescending { it.browseId in followedIds }
+            return out
         }
 
     private companion object {
@@ -160,11 +160,6 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
                 .catch { }
                 .collect { state = state.copy(previewThumbs = it) }
         }
-        viewModelScope.launch {
-            container.libraryRepository.followedIds
-                .catch { }
-                .collect { state = state.copy(followedIds = it.toSet()) }
-        }
     }
 
     fun load() {
@@ -192,7 +187,10 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
             )
             // Needs the browse feed for its exploration pool, so it runs after the fetch.
             loadDiscover()
-            refreshForYou()
+            // Awaited so the pull-to-refresh indicator lasts until the pool is ranked,
+            // not just until the browse response arrived.
+            refreshForYouBlocking()
+            state = state.copy(loading = false)
         }
     }
 
@@ -212,18 +210,22 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
      */
     fun refreshForYou() {
         if (state.forYouLoading) return
+        viewModelScope.launch { refreshForYouBlocking() }
+    }
+
+    /** Re-rolls the pool and suspends until it is done, so load() can wait for it. */
+    private suspend fun refreshForYouBlocking() {
+        if (state.forYouLoading) return
         state = state.copy(forYouLoading = true)
-        viewModelScope.launch {
-            val result = runCatching {
-                // 32 = four full 2x4 pages, so no page ever ends with a half-empty row.
-                container.recommendations.forYouResult(limit = FOR_YOU_SIZE, explore = state.browseItems)
-            }.getOrDefault(ForYouResult())
-            state = state.copy(
-                forYouItems = result.items,
-                forYouReasons = result.reasons,
-                forYouLoading = false,
-            )
-        }
+        val result = runCatching {
+            // 32 = four full 2x4 pages, so no page ever ends with a half-empty row.
+            container.recommendations.forYouResult(limit = FOR_YOU_SIZE, explore = state.browseItems)
+        }.getOrDefault(ForYouResult())
+        state = state.copy(
+            forYouItems = result.items,
+            forYouReasons = result.reasons,
+            forYouLoading = false,
+        )
     }
 
     private companion object {

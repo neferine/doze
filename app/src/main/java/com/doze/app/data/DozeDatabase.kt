@@ -209,6 +209,31 @@ data class LikedAlbumEntity(
     val likedAtMs: Long,
 )
 
+/**
+ * A local taste exclusion (2026-12-22): a song or artist the user removed from
+ * recommendations and radio. [type] is [ExclusionType.SONG] (key = songId) or
+ * [ExclusionType.ARTIST] (key = normalized artist name). Display metadata is
+ * kept so the management list renders without a network round trip.
+ */
+@Entity(
+    tableName = "taste_exclusions",
+    indices = [Index(value = ["type", "key"], unique = true)],
+)
+data class TasteExclusionEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val type: String,
+    val key: String,
+    val title: String,
+    val thumbnailUrl: String? = null,
+    val createdAtMs: Long,
+)
+
+/** Values of [TasteExclusionEntity.type]. */
+object ExclusionType {
+    const val SONG = "SONG"
+    const val ARTIST = "ARTIST"
+}
+
 /** Downloads list row: download columns joined with song metadata. */
 data class DownloadedSongRow(
     val songId: String,
@@ -289,6 +314,35 @@ interface ArtistDao {
     /** All catalogued artists (used to name followed artist ids for taste scoring). */
     @Query("SELECT * FROM artists")
     suspend fun all(): List<ArtistEntity>
+
+    /** Live catalogue rows, so follow rows re-render when artwork is refreshed. */
+    @Query("SELECT * FROM artists")
+    fun observeAll(): Flow<List<ArtistEntity>>
+
+    @Query("SELECT * FROM artists WHERE browseId = :browseId")
+    suspend fun byId(browseId: String): ArtistEntity?
+
+    /** Updates metadata without ever erasing known artwork with a null. */
+    @Query(
+        "UPDATE artists SET name = :name, " +
+            "thumbnailUrl = COALESCE(:thumbnailUrl, thumbnailUrl), updatedAtMs = :updatedAtMs " +
+            "WHERE browseId = :browseId"
+    )
+    suspend fun updateMetadata(
+        browseId: String,
+        name: String,
+        thumbnailUrl: String?,
+        updatedAtMs: Long,
+    )
+
+    /**
+     * Insert, or merge into the existing row: a later catalogue pass that lacks
+     * artwork must not wipe the artist image the follow row renders.
+     */
+    suspend fun upsertMerged(artist: ArtistEntity) {
+        if (byId(artist.browseId) == null) upsert(artist)
+        else updateMetadata(artist.browseId, artist.name, artist.thumbnailUrl, artist.updatedAtMs)
+    }
 }
 
 @Dao
@@ -504,6 +558,22 @@ interface LikedAlbumDao {
     suspend fun unlike(browseId: String)
 }
 
+/** Taste exclusions: blocked songs/artists, newest first. */
+@Dao
+interface ExclusionDao {
+    @Query("SELECT * FROM taste_exclusions ORDER BY createdAtMs DESC")
+    fun observeAll(): Flow<List<TasteExclusionEntity>>
+
+    @Query("SELECT * FROM taste_exclusions")
+    suspend fun all(): List<TasteExclusionEntity>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insert(exclusion: TasteExclusionEntity): Long
+
+    @Query("DELETE FROM taste_exclusions WHERE type = :type AND key = :key")
+    suspend fun remove(type: String, key: String)
+}
+
 /** v1 (play_events only) → v2 (A2 catalog/playlists/likes/follows). Existing play history is kept. */
 val MIGRATION_1_2 = object : Migration(1, 2) {
     override fun migrate(db: SupportSQLiteDatabase) {
@@ -612,6 +682,22 @@ val MIGRATION_4_5 = object : Migration(4, 5) {
     }
 }
 
+/** v5 (saved albums) → v6 (taste exclusions). Purely additive. */
+val MIGRATION_5_6 = object : Migration(5, 6) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `taste_exclusions` (" +
+                "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `type` TEXT NOT NULL, " +
+                "`key` TEXT NOT NULL, `title` TEXT NOT NULL, `thumbnailUrl` TEXT, " +
+                "`createdAtMs` INTEGER NOT NULL)"
+        )
+        db.execSQL(
+            "CREATE UNIQUE INDEX IF NOT EXISTS `index_taste_exclusions_type_key` " +
+                "ON `taste_exclusions` (`type`, `key`)"
+        )
+    }
+}
+
 @Database(
     entities = [
         PlayEventEntity::class,
@@ -626,8 +712,9 @@ val MIGRATION_4_5 = object : Migration(4, 5) {
         ListeningSessionEntity::class,
         RecommendationImpressionEntity::class,
         LikedAlbumEntity::class,
+        TasteExclusionEntity::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = false,
 )
 abstract class DozeDatabase : RoomDatabase() {
@@ -642,10 +729,11 @@ abstract class DozeDatabase : RoomDatabase() {
     abstract fun listeningSessionDao(): ListeningSessionDao
     abstract fun recommendationImpressionDao(): RecommendationImpressionDao
     abstract fun likedAlbumDao(): LikedAlbumDao
+    abstract fun exclusionDao(): ExclusionDao
 
     companion object {
         /** Schema version; keep in sync with @Database(version = ...). */
-        const val CURRENT_VERSION = 5
+        const val CURRENT_VERSION = 6
 
         @Volatile private var instance: DozeDatabase? = null
 
@@ -659,7 +747,7 @@ abstract class DozeDatabase : RoomDatabase() {
                 PendingRestore.applyDatabase(appContext)
                 Room.databaseBuilder(
                     appContext, DozeDatabase::class.java, RoomSnapshotter.DB_NAME
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                     .build()
                     .also { instance = it }
             }

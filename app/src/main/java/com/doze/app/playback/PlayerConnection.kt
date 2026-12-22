@@ -21,6 +21,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.IOException
 import java.util.concurrent.Executor
@@ -56,6 +57,14 @@ class PlayerConnection {
         private set
     /** Where this queue came from ("Your mix", a playlist/album name, "For you"...). */
     var queueLabel by mutableStateOf<String?>(null)
+        private set
+
+    /** Sleep timer deadline (epoch ms); 0 = off. Shown in the queue sheet. */
+    var sleepTimerEndsAtMs by mutableStateOf(0L)
+        private set
+
+    /** Sleep timer in "end of track" mode: pauses when the current track finishes. */
+    var sleepTimerEndOfTrack by mutableStateOf(false)
         private set
 
     private var controllerFuture: ListenableFuture<MediaController>? = null
@@ -101,6 +110,13 @@ class PlayerConnection {
     var radioRanker: (suspend (List<SongItem>) -> List<SongItem>)? = null
 
     /**
+     * Hard exclusion filter for auto-added radio tracks, set by the UI layer from
+     * the local blocklist. A second net under [radioRanker]: even if ranking fails
+     * or is absent, blocked songs/artists never enter the queue automatically.
+     */
+    var isExcluded: ((SongItem) -> Boolean)? = null
+
+    /**
      * Radio / autoplay: when the queue nears its end, append the automix queue for the
      * current song so music never stops. Deduped against everything already queued.
      */
@@ -123,7 +139,7 @@ class PlayerConnection {
                     ?.let { ranker -> runCatching { ranker(radio.items) }.getOrDefault(radio.items) }
                     ?: radio.items
                 val additions = ordered
-                    .filter { it.isPlayable && queued.add(it.id) }
+                    .filter { it.isPlayable && queued.add(it.id) && isExcluded?.invoke(it) != true }
                     .take(RADIO_BATCH)
                 if (additions.isNotEmpty()) {
                     android.util.Log.i("PlayerConnection", "Radio: appending ${additions.size} tracks for $currentId")
@@ -461,6 +477,41 @@ class PlayerConnection {
             Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
             else -> Player.REPEAT_MODE_OFF
         }
+    }
+
+    /** Pause playback after [minutes]; replaces any running timer. */
+    fun setSleepTimer(minutes: Int) {
+        val deadline = System.currentTimeMillis() + minutes * 60_000L
+        sleepTimerEndsAtMs = deadline
+        sleepTimerEndOfTrack = false
+        scope.launch {
+            delay((deadline - System.currentTimeMillis()).coerceAtLeast(0))
+            // Only fire if this is still the active timer.
+            if (sleepTimerEndsAtMs == deadline) {
+                controller?.pause()
+                sleepTimerEndsAtMs = 0
+            }
+        }
+    }
+
+    /** Pause when the current track ends (Spotify's "End of track"). */
+    fun setSleepTimerEndOfTrack() {
+        sleepTimerEndsAtMs = 0
+        sleepTimerEndOfTrack = true
+        scope.launch {
+            val c = controller ?: return@launch
+            val remaining = c.duration - c.currentPosition
+            if (remaining > 0) delay(remaining)
+            if (sleepTimerEndOfTrack) {
+                c.pause()
+                sleepTimerEndOfTrack = false
+            }
+        }
+    }
+
+    fun clearSleepTimer() {
+        sleepTimerEndsAtMs = 0
+        sleepTimerEndOfTrack = false
     }
 
     fun removeFromQueue(index: Int) {

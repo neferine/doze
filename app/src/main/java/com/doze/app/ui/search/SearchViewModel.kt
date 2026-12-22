@@ -6,48 +6,70 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.doze.app.data.AppContainer
-import com.doze.core.ItemKind
 import com.doze.core.SearchFilter
 import com.doze.core.SongItem
-import com.doze.core.classifiedKind
 import com.doze.core.filterCatalogItems
-import com.doze.core.isPlayableSong
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 data class SearchUiState(
     val query: String = "",
-    /** Matching playable tracks for the current typed query (live recommendations, not phrases). */
-    val liveResults: List<SongItem> = emptyList(),
-    val liveLoading: Boolean = false,
-    /** Top matching artist from the live search (pinned row, QA-13.3). */
-    val liveArtist: SongItem? = null,
-    /** Live search failed (e.g. offline) — distinct from a genuine empty result (QA-31). */
-    val liveFailed: Boolean = false,
+    /** Phrase completions for the typed text (chips above the filters). */
+    val suggestions: List<String> = emptyList(),
+    /** Raw results of the live search for [submittedQuery]. */
     val allResults: List<SongItem> = emptyList(),
     val filter: SearchFilter = SearchFilter.ALL,
     val recentSearches: List<String> = emptyList(),
-    val loading: Boolean = false,
+    /** Live search round trip in flight (debounced after typing). */
+    val liveLoading: Boolean = false,
+    /** Live search failed (e.g. offline) - distinct from a genuine empty result (QA-31). */
+    val liveFailed: Boolean = false,
     val searched: Boolean = false,
-    /** Query the expanded results were submitted for (stale-typing detection, QA-13.4). */
+    /** The query [allResults] belong to. */
     val submittedQuery: String = "",
     val error: String? = null,
     /** Songs actually clicked/played from previous searches, most recent first. */
     val previousSongs: List<SongItem> = emptyList(),
 ) {
-    val visibleResults: List<SongItem> get() = filterCatalogItems(allResults, filter)
+    val visibleResults: List<SongItem>
+        get() = resultsFor(filter)
+
+    /** One filter's rows, shared by the list and the chip counts. */
+    fun resultsFor(filter: SearchFilter): List<SongItem> =
+        if (filter == SearchFilter.ALL) topResults() else filterCatalogItems(allResults, filter)
+
+    /**
+     * "Top" is a mixed view (Spotify-style) of the kinds the app actually opens:
+     * the artist first, then albums, a playlist, and the songs - never videos or
+     * podcast rows (ADR-014 gates still apply per kind).
+     */
+    private fun topResults(): List<SongItem> {
+        val artists = filterCatalogItems(allResults, SearchFilter.ARTISTS)
+        val albums = filterCatalogItems(allResults, SearchFilter.ALBUMS)
+        val playlists = filterCatalogItems(allResults, SearchFilter.PLAYLISTS)
+        val songs = filterCatalogItems(allResults, SearchFilter.SONGS)
+        return buildList {
+            artists.firstOrNull()?.let { add(it) }
+            addAll(albums.take(2))
+            playlists.firstOrNull()?.let { add(it) }
+            addAll(songs.take(8))
+        }.distinctBy { "${it.id}|${it.browseId}|${it.title}" }
+    }
 }
 
 /**
- * Search state. Typing debounces 300ms into live suggestions; submit searches WEB_REMIX,
- * saves a recent search, and applies the selected chip filter client-side (see ADR in docs).
+ * Search state. Typing drives the page live (Spotify-style): one debounced WEB_REMIX
+ * search feeds the Top/filter results while phrase completions ride along as chips -
+ * no submit step is needed to see songs, albums or artists. The keyboard search action
+ * only records the query and hides the IME.
  */
 class SearchViewModel(private val container: AppContainer) : ViewModel() {
     var state by mutableStateOf(SearchUiState())
         private set
 
     private var liveSearchJob: Job? = null
+    private var suggestionJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -57,69 +79,52 @@ class SearchViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
-    /**
-     * Typing fetches matching TRACKS (not word/phrase suggestions): a debounced live search
-     * whose playable results drive the compact panel recommendations.
-     * A1: live panel is Songs only — the classified-song gate replaces the old isPlayable filter,
-     * so UGC videos/podcast episodes no longer appear as tappable tracks.
-     */
     fun onQueryChange(query: String) {
         state = state.copy(query = query, error = null)
         liveSearchJob?.cancel()
+        suggestionJob?.cancel()
         if (query.isBlank()) {
             // QA-13.2: a cleared query resets the filter to the default.
             state = state.copy(
-                liveResults = emptyList(), liveLoading = false,
-                liveArtist = null, liveFailed = false, filter = SearchFilter.ALL,
+                suggestions = emptyList(), allResults = emptyList(),
+                liveLoading = false, liveFailed = false,
+                searched = false, submittedQuery = "", filter = SearchFilter.ALL,
             )
             return
         }
         state = state.copy(liveLoading = true)
+
+        suggestionJob = viewModelScope.launch {
+            delay(180)
+            val completions = runCatching { container.youTube.searchSuggestions(query) }
+                .getOrDefault(emptyList())
+            if (state.query != query) return@launch
+            state = state.copy(
+                suggestions = completions
+                    .map { it.trim() }
+                    .filter { it.isNotBlank() && !it.equals(query.trim(), ignoreCase = true) }
+                    .distinctBy { it.lowercase() }
+                    .take(6)
+            )
+        }
+
         liveSearchJob = viewModelScope.launch {
             delay(300)
             val result = runCatching { container.youTube.search(query) }
             // Ignore stale results if the query changed while waiting.
             if (state.query != query) return@launch
-            val all = result.getOrDefault(emptyList())
             if (result.isFailure) {
                 // QA-31: a failed live search is NOT "no matching songs".
-                state = state.copy(
-                    liveResults = emptyList(), liveLoading = false,
-                    liveArtist = null, liveFailed = true,
-                )
+                state = state.copy(liveLoading = false, liveFailed = true)
                 return@launch
             }
-            val tracks = all.filter { it.isPlayableSong }.take(6)
-            val artist = all.firstOrNull {
-                it.classifiedKind == ItemKind.ARTIST && !it.browseId.isNullOrBlank()
-            }
+            val all = result.getOrDefault(emptyList())
             state = state.copy(
-                liveResults = tracks, liveLoading = false,
-                liveArtist = artist, liveFailed = false,
+                allResults = all,
+                liveLoading = false, liveFailed = false,
+                searched = true, submittedQuery = query,
             )
-            hydrateLiveTracks(query, tracks)
-        }
-    }
-
-    /**
-     * QA-14: fill blank artist bylines on playable rows from the player author
-     * (same mechanism the player uses), capped at 5 sequential fetches per list.
-     */
-    private fun hydrateLiveTracks(query: String, tracks: List<SongItem>) {
-        val blanks = tracks.filter { it.isPlayable && it.artist.isBlank() }.take(5)
-        if (blanks.isEmpty()) return
-        viewModelScope.launch {
-            var updated = tracks
-            for (blank in blanks) {
-                val author = runCatching { container.youTube.player(blank.id).author }
-                    .getOrNull()?.replace(Regex("""\s*-\s*Topic$"""), "")?.trim()
-                if (!author.isNullOrBlank() && state.query == query) {
-                    updated = updated.map {
-                        if (it.id == blank.id) it.copy(subtitle = author) else it
-                    }
-                    state = state.copy(liveResults = updated)
-                }
-            }
+            hydrateResults(query, all)
         }
     }
 
@@ -133,40 +138,32 @@ class SearchViewModel(private val container: AppContainer) : ViewModel() {
         viewModelScope.launch { container.savePreviousSongs(updated) }
     }
 
+    /** Keyboard search action: remember the query; results are already live. */
     fun submit(query: String = state.query) {
         val trimmed = query.trim()
         if (trimmed.isBlank()) return
-        // QA-13.2: every new query starts from the default filter.
-        state = state.copy(
-            query = trimmed, loading = true, error = null,
-            filter = SearchFilter.ALL, submittedQuery = trimmed,
-        )
         viewModelScope.launch {
             container.addRecentSearch(trimmed)
-            state = state.copy(recentSearches = runCatching { container.recentSearches() }.getOrDefault(emptyList()))
-            try {
-                val results = container.youTube.search(trimmed)
-                // Deliberately NOT saved here: the compact panel shows only songs the user
-                // actually clicked/played (see recordPlayed), never whole result lists or keywords.
-                state = state.copy(allResults = results, loading = false, searched = true)
-                hydrateSubmittedResults(trimmed, results)
-            } catch (e: Exception) {
-                state = state.copy(
-                    loading = false, searched = true,
-                    error = "Search failed. Check your connection and try again."
-                )
-            }
+            state = state.copy(
+                recentSearches = runCatching { container.recentSearches() }.getOrDefault(emptyList())
+            )
         }
+        // A failed live search retries on an explicit submit.
+        if (state.liveFailed) onQueryChange(trimmed)
     }
 
-    /** QA-31: auto-retry a failed submitted search when connectivity returns. */
+    /** QA-31: auto-retry a failed search when connectivity returns. */
     fun retrySubmittedIfError() {
-        if (state.error != null && state.submittedQuery.isNotBlank()) {
-            submit(state.submittedQuery)
+        if ((state.liveFailed || state.error != null) && state.query.isNotBlank()) {
+            onQueryChange(state.query)
         }
     }
 
-    private fun hydrateSubmittedResults(submitted: String, results: List<SongItem>) {
+    /**
+     * QA-14: fill blank artist bylines on playable rows from the player author
+     * (same mechanism the player uses), capped at 5 sequential fetches per list.
+     */
+    private fun hydrateResults(submitted: String, results: List<SongItem>) {
         val blanks = results.filter { it.isPlayable && it.artist.isBlank() }.take(5)
         if (blanks.isEmpty()) return
         viewModelScope.launch {
@@ -195,7 +192,7 @@ class SearchViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
-    /** Clear the "Recently played" list shown in the compact search panel. */
+    /** Clear the "Recently played" list shown on the idle search page. */
     fun clearPreviousSongs() {
         state = state.copy(previousSongs = emptyList())
         viewModelScope.launch { container.clearPreviousSongs() }
@@ -203,11 +200,12 @@ class SearchViewModel(private val container: AppContainer) : ViewModel() {
 
     fun clearQuery() {
         liveSearchJob?.cancel()
+        suggestionJob?.cancel()
         state = state.copy(
-            query = "", liveResults = emptyList(), liveLoading = false,
-            liveArtist = null, liveFailed = false,
-            searched = false, allResults = emptyList(), error = null,
-            filter = SearchFilter.ALL, submittedQuery = "",
+            query = "", suggestions = emptyList(), allResults = emptyList(),
+            liveLoading = false, liveFailed = false,
+            searched = false, submittedQuery = "", error = null,
+            filter = SearchFilter.ALL,
         )
     }
 }

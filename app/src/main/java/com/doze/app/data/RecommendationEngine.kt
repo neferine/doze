@@ -33,6 +33,7 @@ class RecommendationEngine(private val container: AppContainer) {
         explore: List<SongItem> = emptyList(),
     ): ForYouResult {
         val profile = tasteProfile.compute()
+        val rules = container.exclusionRules()
         val seeds = seedSongs(profile, SEED_COUNT)
         val candidates = LinkedHashMap<String, RecommendationCandidate>()
 
@@ -94,7 +95,8 @@ class RecommendationEngine(private val container: AppContainer) {
                 )
             }
 
-        val pool = gate(candidates.values.toList(), limit)
+        // Blocked songs/artists (and the optional AI filter) never reach the ranker.
+        val pool = gate(candidates.values.toList(), limit).filterNot { rules.excludes(it.song) }
         val ranked = RecommendationRanker(profile).rank(pool, limit)
         logImpressions(ranked)
         return ForYouResult(
@@ -108,8 +110,10 @@ class RecommendationEngine(private val container: AppContainer) {
     suspend fun discover(explore: List<SongItem>, limit: Int = 8): List<SongItem> {
         if (explore.isEmpty()) return emptyList()
         val profile = tasteProfile.compute()
+        val rules = container.exclusionRules()
         return explore
             .filter { it.isPlayable }
+            .filterNot { rules.excludes(it) }
             .filter { normalizeArtistKey(it.artist) !in profile.artistScores }
             .distinctBy { normalizeArtistKey(it.artist).ifBlank { it.id } }
             .take(limit)
@@ -119,8 +123,11 @@ class RecommendationEngine(private val container: AppContainer) {
     suspend fun rankRadio(items: List<SongItem>, limit: Int = 25): List<SongItem> {
         if (items.isEmpty()) return items
         val profile = tasteProfile.compute()
-        val ranked = RecommendationRanker(profile).rankRadio(items, limit)
-        return ranked.ifEmpty { items }
+        val rules = container.exclusionRules()
+        val allowed = items.filterNot { rules.excludes(it) }
+        if (allowed.isEmpty()) return emptyList()
+        val ranked = RecommendationRanker(profile).rankRadio(allowed, limit)
+        return ranked.ifEmpty { allowed }
     }
 
     suspend fun artistAffinity(): Map<String, Double> = tasteProfile.compute().artistScores

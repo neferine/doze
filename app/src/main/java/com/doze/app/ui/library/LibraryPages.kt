@@ -296,7 +296,7 @@ private fun DownloadsPage(
                 Text("Download music", style = MaterialTheme.typography.titleLarge)
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = "Downloaded songs play offline. Open a song in the player and tap Download.",
+                    text = "Downloaded songs play offline.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,

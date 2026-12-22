@@ -52,8 +52,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Surface
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -74,6 +79,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.changedToDown
 import androidx.compose.ui.input.pointer.changedToUp
@@ -97,17 +103,22 @@ import coil.request.ImageRequest
 import com.doze.app.playback.PlayerConnection
 import com.doze.app.ui.components.ArtworkImage
 import com.doze.app.ui.components.ConfirmDialog
+import com.doze.app.ui.components.BlockIcon
 import com.doze.app.ui.components.DownloadIcon
 import com.doze.app.ui.components.DragHandleIcon
 import com.doze.app.ui.components.EmptyState
 import com.doze.app.ui.components.LikeButton
 import com.doze.app.ui.components.LyricsIcon
+import com.doze.app.ui.components.MinusCircleIcon
 import com.doze.app.ui.components.MusicNoteIcon
 import com.doze.app.ui.components.PauseIcon
 import com.doze.app.ui.components.PressableIconButton
 import com.doze.app.ui.components.QueueIcon
+import com.doze.app.ui.components.RepeatIcon
+import com.doze.app.ui.components.ShuffleIcon
 import com.doze.app.ui.components.SkipNextIcon
 import com.doze.app.ui.components.SkipPreviousIcon
+import com.doze.app.ui.components.TimerIcon
 import com.doze.app.ui.components.blockTouchesBehind
 import com.doze.app.ui.components.rememberDominantColor
 import com.doze.app.ui.components.screenInsets
@@ -140,6 +151,7 @@ fun NowPlayingScreen(
     isDownloaded: Boolean = false,
     isDownloading: Boolean = false,
     onToggleDownload: (() -> Unit)? = null,
+    onExclude: (() -> Unit)? = null,
 ) {
     val artworkUrl = connection.currentArtworkUrl
     val dominant = rememberDominantColor(artworkUrl)
@@ -194,9 +206,6 @@ fun NowPlayingScreen(
                 .padding(horizontal = 20.dp, vertical = 12.dp)
         ) {
             PlayerTopBar(
-                // Context first (album/playlist/mix this queue came from). The song
-                // title already sits under the artwork, so never repeat it here.
-                title = connection.queueLabel ?: connection.currentArtist,
                 onClose = onClose,
                 onOpenQueue = { showQueue = true },
             )
@@ -235,6 +244,7 @@ fun NowPlayingScreen(
                             isDownloaded = isDownloaded,
                             isDownloading = isDownloading,
                             onToggleDownload = onToggleDownload,
+                            onExclude = onExclude,
                             showLyrics = showLyrics,
                             onToggleLyrics = { showLyrics = !showLyrics },
                             modifier = Modifier.weight(1f).fillMaxHeight()
@@ -266,6 +276,7 @@ fun NowPlayingScreen(
                             isDownloaded = isDownloaded,
                             isDownloading = isDownloading,
                             onToggleDownload = onToggleDownload,
+                            onExclude = onExclude,
                             showLyrics = showLyrics,
                             onToggleLyrics = { showLyrics = !showLyrics },
                             modifier = Modifier.fillMaxWidth(),
@@ -282,13 +293,12 @@ fun NowPlayingScreen(
 }
 
 /**
- * Top bar of the Deezer player: collapse (down), what is playing, and the
- * queue. The title block is centred like Deezer's "MIX INSPIRED BY" caption,
- * with the track name where the mix name sits.
+ * Top bar of the player: collapse (down), the NOW PLAYING caption, and the
+ * queue action. The queue's source label moved out of here (user request
+ * 2026-12-22: it read like the song title and changed meaning per screen).
  */
 @Composable
 private fun PlayerTopBar(
-    title: String,
     onClose: () -> Unit,
     onOpenQueue: () -> Unit,
 ) {
@@ -310,13 +320,6 @@ private fun PlayerTopBar(
                 text = "NOW PLAYING",
                 style = MaterialTheme.typography.labelSmall,
                 color = Color.White.copy(alpha = 0.6f),
-            )
-            Text(
-                text = title.ifBlank { "Nothing playing" },
-                style = MaterialTheme.typography.titleMedium,
-                color = Color.White,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
             )
         }
         PressableIconButton(
@@ -486,30 +489,35 @@ private fun PlayerControlsColumn(
     isDownloaded: Boolean,
     isDownloading: Boolean,
     onToggleDownload: (() -> Unit)?,
+    onExclude: (() -> Unit)?,
     showLyrics: Boolean,
     onToggleLyrics: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val artistItem = remember(connection.queueItems, connection.currentIndex) {
+    val artistItem = remember(connection.queueItems, connection.currentIndex, connection.currentArtist) {
         val ref = connection.queueItems.getOrNull(connection.currentIndex)
             ?.artistRefs?.firstOrNull()
-        if (ref != null && !ref.browseId.isNullOrBlank()) {
+        // Fallback to the plain artist name: queue rows often carry no refs, but the
+        // name is still enough to resolve and open the artist page on tap.
+        val name = ref?.name?.takeIf { it.isNotBlank() }
+            ?: connection.currentArtist.takeIf { it.isNotBlank() }
+        name?.let {
             SongItem(
                 id = "",
-                title = ref.name,
+                title = it,
                 thumbnailUrl = connection.currentArtworkUrl,
-                browseId = ref.browseId,
+                browseId = ref?.browseId?.takeIf { id -> id.isNotBlank() },
                 kind = ItemKind.ARTIST,
             )
-        } else {
-            null
         }
     }
     val artistClickable = artistItem != null && onOpenArtist != null
 
     Column(modifier = modifier) {
         // Secondary actions, Deezer-style: plain icons in one row.
-        if (onToggleLike != null || onAddToPlaylist != null || onToggleDownload != null) {
+        if (onToggleLike != null || onAddToPlaylist != null || onToggleDownload != null ||
+            onExclude != null
+        ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceEvenly,
@@ -541,6 +549,18 @@ private fun PlayerControlsColumn(
                         isDownloaded = isDownloaded,
                         isDownloading = isDownloading,
                         onClick = onToggleDownload,
+                    )
+                }
+                if (onExclude != null) {
+                    // Removes the song from the queue (skipping it) and blocks it from
+                    // ever being auto-queued or recommended again.
+                    PressableIconButton(
+                        icon = BlockIcon,
+                        contentDescription = "Exclude from taste",
+                        tint = Color.White,
+                        onClick = onExclude,
+                        iconSize = 24.dp,
+                        buttonSize = 44.dp,
                     )
                 }
             }
@@ -916,158 +936,280 @@ private fun DozeSeekBar(connection: PlayerConnection, onSeek: (Long) -> Unit) {
     }
 }
 
-/** Queue sheet: now-playing highlight, long-press drag reorder, remove, clear. */
+/**
+ * Queue sheet, Spotify-style:
+ * - rows are removed by swiping right-to-left (or with the minus button in Edit mode);
+ * - Edit toggles that mode (the button reads OK while editing);
+ * - the bottom bar repeats the player's Shuffle and Repeat and hosts the sleep timer.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun QueueSheet(connection: PlayerConnection, onDismiss: () -> Unit) {
     var confirmClear by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf(false) }
+    var showSleepTimer by remember { mutableStateOf(false) }
     var draggingIndex by remember { mutableStateOf<Int?>(null) }
     var dragOffsetY by remember { mutableFloatStateOf(0f) }
     val itemHeightPx = with(LocalDensity.current) { 72.dp.toPx() }
 
-    // QA-19: keep the current row fully visible when the sheet opens / changes.
+    // The queue reads as "what's next": past tracks stay in the playback timeline
+    // (Previous button, listening history) but are not listed in this sheet.
+    val base = connection.currentIndex.coerceAtLeast(0)
+
+    // QA-19: the current row leads the list.
     val listState = rememberLazyListState()
     LaunchedEffect(connection.currentIndex, connection.queueItems.size) {
-        val current = connection.currentIndex
-        if (current in connection.queueItems.indices) {
-            listState.animateScrollToItem(current)
-        }
+        listState.animateScrollToItem(0)
     }
 
     fun finishDrag() {
         val from = draggingIndex ?: return
         val steps = (dragOffsetY / itemHeightPx).roundToInt()
-        val target = (from + steps).coerceIn(0, (connection.queueItems.size - 1).coerceAtLeast(0))
-        if (target != from) connection.moveInQueue(from, target)
+        // Display indices are relative to the current track; map back for the move.
+        val realFrom = base + from
+        val target = (realFrom + steps)
+            .coerceIn(base, (connection.queueItems.size - 1).coerceAtLeast(base))
+        if (target != realFrom) connection.moveInQueue(realFrom, target)
         draggingIndex = null
         dragOffsetY = 0f
     }
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    // Ticks once a second only while a countdown is running (sleep pill label).
+    var nowTick by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(connection.sleepTimerEndsAtMs) {
+        while (connection.sleepTimerEndsAtMs > 0) {
+            nowTick = System.currentTimeMillis()
+            delay(1000)
+        }
+    }
+
+    // Full height by default (user request): the queue is the content of this
+    // sheet, not a preview, so it opens expanded rather than half-way.
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
         Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                 Text("Queue", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-                if (connection.queueItems.isNotEmpty()) {
+                if (connection.queueItems.isNotEmpty() && !editing) {
                     TextButton(onClick = { confirmClear = true }) {
                         Text("Clear")
                     }
                 }
-                TextButton(onClick = onDismiss) { Text("Close") }
+                if (connection.queueItems.isNotEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.clickable { editing = !editing },
+                    ) {
+                        Text(
+                            text = if (editing) "OK" else "Edit",
+                            style = MaterialTheme.typography.labelLarge,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        )
+                    }
+                }
             }
             Spacer(Modifier.height(8.dp))
 
             if (connection.queueItems.isEmpty()) {
                 EmptyState("Queue is empty.")
             } else {
-                Text(
-                    text = "Tap a song to play · Long-press and drag to reorder",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(bottom = 8.dp),
-                )
-                val items = connection.queueItems
+                // Current track first, then everything upcoming.
+                val items = connection.queueItems.drop(base)
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxWidth().heightIn(max = 520.dp),
                 ) {
-                    itemsIndexed(items, key = { index, item -> "${item.id}_$index" }) { index, item ->
+                    itemsIndexed(items, key = { displayIndex, item -> "${item.id}_${base + displayIndex}" }) { displayIndex, item ->
+                        val index = base + displayIndex
                         val isCurrent = index == connection.currentIndex
-                        val isDragging = draggingIndex == index
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(72.dp)
-                                .zIndex(if (isDragging) 1f else 0f)
-                                .offset { IntOffset(0, if (isDragging) dragOffsetY.roundToInt() else 0) }
-                                .background(
-                                    color = if (isCurrent) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
-                                    else Color.Transparent,
-                                    shape = RoundedCornerShape(12.dp),
-                                )
-                                // QA-07: tap a row to jump to that track and play it.
-                                .semantics(mergeDescendants = true) {
-                                    contentDescription = buildString {
-                                        append(item.title.ifBlank { "Unknown title" })
-                                        if (item.subtitle.isNotBlank()) append(" by ${item.subtitle}")
-                                        if (isCurrent) append(", current track")
-                                    }
-                                }
-                                .clickable {
-                                    if (!isCurrent) {
-                                        connection.seekToQueueIndex(index)
-                                        onDismiss()
-                                    }
-                                }
-                                .pointerInput(items) {
-                                    detectDragGesturesAfterLongPress(
-                                        onDragStart = { draggingIndex = index; dragOffsetY = 0f },
-                                        onDragEnd = { finishDrag() },
-                                        onDragCancel = { draggingIndex = null; dragOffsetY = 0f },
-                                        onDrag = { change, dragAmount ->
-                                            change.consume()
-                                            dragOffsetY += dragAmount.y
-                                        },
+                        val isDragging = draggingIndex == displayIndex
+
+                        @Composable
+                        fun RowContent() {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(72.dp)
+                                    .zIndex(if (isDragging) 1f else 0f)
+                                    .offset { IntOffset(0, if (isDragging) dragOffsetY.roundToInt() else 0) }
+                                    .background(
+                                        // Opaque row surface: the swipe-to-dismiss background
+                                        // must only show while the row is actually swiped.
+                                        color = if (isCurrent) lerp(
+                                            MaterialTheme.colorScheme.surfaceContainerLow,
+                                            MaterialTheme.colorScheme.primaryContainer,
+                                            0.35f,
+                                        ) else MaterialTheme.colorScheme.surfaceContainerLow,
+                                        shape = RoundedCornerShape(12.dp),
                                     )
-                                }
-                                .padding(horizontal = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Box(
-                                modifier = Modifier.width(40.dp),
-                                contentAlignment = Alignment.Center,
+                                    // QA-07: tap a row to jump to that track and play it.
+                                    .semantics(mergeDescendants = true) {
+                                        contentDescription = buildString {
+                                            append(item.title.ifBlank { "Unknown title" })
+                                            if (item.subtitle.isNotBlank()) append(" by ${item.subtitle}")
+                                            if (isCurrent) append(", current track")
+                                        }
+                                    }
+                                    .clickable {
+                                        if (!isCurrent) {
+                                            connection.seekToQueueIndex(index)
+                                            onDismiss()
+                                        }
+                                    }
+                                    .pointerInput(items, editing) {
+                                        if (!editing) {
+                                            detectDragGesturesAfterLongPress(
+                                                onDragStart = { draggingIndex = displayIndex; dragOffsetY = 0f },
+                                                onDragEnd = { finishDrag() },
+                                                onDragCancel = { draggingIndex = null; dragOffsetY = 0f },
+                                                onDrag = { change, dragAmount ->
+                                                    change.consume()
+                                                    dragOffsetY += dragAmount.y
+                                                },
+                                            )
+                                        }
+                                    }
+                                    .padding(horizontal = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Icon(
-                                    DragHandleIcon,
-                                    contentDescription = "Drag to reorder",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(24.dp),
-                                )
-                            }
-                            ArtworkImage(item.thumbnailUrl, 44.dp)
-                            Spacer(Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = item.title.ifBlank { "Unknown title" },
-                                    style = MaterialTheme.typography.titleMedium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                if (item.subtitle.isNotBlank()) {
+                                if (editing) {
+                                    IconButton(onClick = { connection.removeFromQueue(index) }) {
+                                        Icon(
+                                            MinusCircleIcon,
+                                            contentDescription = "Remove from queue",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                } else {
+                                    Box(
+                                        modifier = Modifier.width(40.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            DragHandleIcon,
+                                            contentDescription = "Drag to reorder",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(24.dp),
+                                        )
+                                    }
+                                }
+                                ArtworkImage(item.thumbnailUrl, 44.dp)
+                                Spacer(Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = item.subtitle,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        text = item.title.ifBlank { "Unknown title" },
+                                        style = MaterialTheme.typography.titleMedium,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
+                                    if (item.subtitle.isNotBlank()) {
+                                        Text(
+                                            text = item.subtitle,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                                item.durationMs?.let { duration ->
+                                    Text(
+                                        text = formatTime(duration),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(end = 4.dp),
+                                    )
+                                }
+                                // QA-19: label only while actually playing (highlight always shows).
+                                if (isCurrent && connection.isPlaying) {
+                                    Text(
+                                        text = "Playing",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.padding(end = 4.dp),
+                                    )
                                 }
                             }
-                            item.durationMs?.let { duration ->
-                                Text(
-                                    text = formatTime(duration),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(end = 4.dp),
-                                )
-                            }
-                            // QA-19: label only while actually playing (highlight always shows).
-                            if (isCurrent && connection.isPlaying) {
-                                Text(
-                                    text = "Playing",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.padding(end = 4.dp),
-                                )
-                            }
-                            IconButton(onClick = { connection.removeFromQueue(index) }) {
-                                Icon(Icons.Filled.Clear, contentDescription = "Remove from queue")
-                            }
+                        }
+
+                        if (editing) {
+                            RowContent()
+                        } else {
+                            val dismissState = rememberSwipeToDismissBoxState(
+                                confirmValueChange = { value ->
+                                    if (value == SwipeToDismissBoxValue.EndToStart) {
+                                        connection.removeFromQueue(index)
+                                    }
+                                    // The list update removes the row; never leave a
+                                    // dismissed-but-present row behind.
+                                    false
+                                },
+                            )
+                            SwipeToDismissBox(
+                                state = dismissState,
+                                enableDismissFromStartToEnd = false,
+                                backgroundContent = {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(
+                                                MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.6f),
+                                                RoundedCornerShape(12.dp),
+                                            )
+                                            .padding(horizontal = 20.dp),
+                                        contentAlignment = Alignment.CenterEnd,
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.Clear,
+                                            contentDescription = "Remove",
+                                            tint = MaterialTheme.colorScheme.onErrorContainer,
+                                        )
+                                    }
+                                },
+                            ) { RowContent() }
                         }
                     }
                 }
             }
+            Spacer(Modifier.height(16.dp))
+
+            // Bottom bar, Spotify-style: shuffle · repeat · sleep timer.
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                QueueActionPill(
+                    label = "Shuffle",
+                    icon = ShuffleIcon,
+                    active = connection.shuffleEnabled,
+                    modifier = Modifier.weight(1f),
+                ) { connection.toggleShuffle() }
+                QueueActionPill(
+                    label = "Repeat",
+                    icon = RepeatIcon,
+                    active = connection.repeatMode != androidx.media3.common.Player.REPEAT_MODE_OFF,
+                    modifier = Modifier.weight(1f),
+                ) { connection.cycleRepeat() }
+                val sleepLabel = when {
+                    connection.sleepTimerEndOfTrack -> "End of track"
+                    connection.sleepTimerEndsAtMs > 0 -> {
+                        val left = ((connection.sleepTimerEndsAtMs - nowTick) / 1000).coerceAtLeast(0)
+                        "%d:%02d".format(left / 60, left % 60)
+                    }
+                    else -> "Sleep timer"
+                }
+                QueueActionPill(
+                    label = sleepLabel,
+                    icon = TimerIcon,
+                    active = connection.sleepTimerEndsAtMs > 0 || connection.sleepTimerEndOfTrack,
+                    modifier = Modifier.weight(1f),
+                ) { showSleepTimer = true }
+            }
             Spacer(Modifier.height(24.dp))
         }
+    }
+    if (showSleepTimer) {
+        SleepTimerSheet(connection) { showSleepTimer = false }
     }
     if (confirmClear) {
         ConfirmDialog(
@@ -1080,6 +1222,95 @@ private fun QueueSheet(connection: PlayerConnection, onDismiss: () -> Unit) {
                 onDismiss()
             },
         )
+    }
+}
+
+/** Rounded action tile used in the queue's bottom bar. */
+@Composable
+private fun QueueActionPill(
+    label: String,
+    icon: ImageVector,
+    active: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = if (active) MaterialTheme.colorScheme.primaryContainer
+        else MaterialTheme.colorScheme.surfaceVariant,
+        contentColor = if (active) MaterialTheme.colorScheme.onPrimaryContainer
+        else MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = modifier.clickable { onClick() },
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+        ) {
+            Icon(icon, contentDescription = null, modifier = Modifier.size(22.dp))
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/** Sleep timer options, matching the reference: 5-45 minutes, 1 hour, end of track. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SleepTimerSheet(connection: PlayerConnection, onDismiss: () -> Unit) {
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp)
+        ) {
+            Text("Sleep timer", style = MaterialTheme.typography.titleLarge)
+            Spacer(Modifier.height(8.dp))
+            listOf(5, 10, 15, 30, 45, 60).forEach { minutes ->
+                Row(
+                    modifier = Modifier.fillMaxWidth()
+                        .clickable {
+                            connection.setSleepTimer(minutes)
+                            onDismiss()
+                        }
+                        .padding(vertical = 14.dp),
+                ) {
+                    Text(
+                        text = if (minutes == 60) "1 hour" else "$minutes minutes",
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth()
+                    .clickable {
+                        connection.setSleepTimerEndOfTrack()
+                        onDismiss()
+                    }
+                    .padding(vertical = 14.dp),
+            ) {
+                Text("End of track", style = MaterialTheme.typography.bodyLarge)
+            }
+            if (connection.sleepTimerEndsAtMs > 0 || connection.sleepTimerEndOfTrack) {
+                Row(
+                    modifier = Modifier.fillMaxWidth()
+                        .clickable {
+                            connection.clearSleepTimer()
+                            onDismiss()
+                        }
+                        .padding(vertical = 14.dp),
+                ) {
+                    Text(
+                        text = "Turn off timer",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+        }
     }
 }
 

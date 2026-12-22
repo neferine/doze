@@ -3,14 +3,10 @@ package com.doze.app.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
@@ -20,11 +16,9 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.consumeWindowInsets
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -33,14 +27,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -50,8 +40,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TextField
-import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -66,16 +54,15 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.doze.app.data.AppContainer
+import com.doze.app.data.ExclusionType
+import com.doze.app.data.normalizeArtistKey
 import com.doze.app.data.persistence.RestoreOutcome
 import com.doze.app.data.persistence.backupFolderPickerUri
 import com.doze.app.BuildConfig
@@ -85,14 +72,13 @@ import com.doze.app.playback.PlayerConnection
 import com.doze.app.ui.album.AlbumScreen
 import com.doze.app.ui.artist.ArtistScreen
 import com.doze.app.ui.category.CategoryScreen
-import com.doze.app.ui.components.AddToPlaylistDialog
+import com.doze.app.ui.components.AddToPlaylistSheet
 import com.doze.app.ui.components.DozeSplash
 import com.doze.app.ui.components.LibraryIcon
 import com.doze.app.ui.components.blockTouchesBehind
 import com.doze.app.ui.components.screenInsets
 import com.doze.app.ui.onboarding.OnboardingScreen
 import com.doze.app.ui.search.ListeningOverlay
-import com.doze.app.ui.components.MicIcon
 import com.doze.app.ui.home.HomeScreen
 import com.doze.app.ui.home.HomeViewModel
 import com.doze.app.ui.home.MixCollection
@@ -104,7 +90,7 @@ import com.doze.app.ui.library.PlaylistDetailScreen
 import com.doze.app.ui.library.LibraryViewModel
 import com.doze.app.ui.player.NowPlayingScreen
 import com.doze.app.ui.player.PlayerBar
-import com.doze.app.ui.search.SearchOverlay
+import com.doze.app.ui.search.SearchPage
 import com.doze.app.ui.search.SearchViewModel
 import com.doze.app.ui.settings.SettingsScreen
 import com.doze.app.ui.updater.UpdateDialog
@@ -113,6 +99,7 @@ import com.doze.app.updater.UpdateChecker
 import com.doze.app.updater.UpdateInfo
 import com.doze.app.updater.UpdateManager
 import com.doze.core.CategoryItem
+import com.doze.core.ExclusionRules
 import com.doze.core.ItemKind
 import com.doze.core.SongItem
 import com.doze.core.classifiedKind
@@ -121,13 +108,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private enum class Tab { HOME, LIBRARY }
-
-/** Compact search panel metrics: must match CompactSongRow/ArtistPinRow (44dp art + 8dp padding each side). */
-private val SearchPanelRowHeight = 60.dp
-
-/** "Recently played" header + Clear action row in the compact search panel. */
-private val SearchRecentHeaderHeight = 52.dp
+private enum class Tab { HOME, SEARCH, LIBRARY }
 
 // QA-06: saveable savers so navigation state survives rotation/process death.
 // SongItem/CategoryItem are plain innertube models (not Parcelable), so they
@@ -298,6 +279,18 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
     val searchViewModel = remember { SearchViewModel(container) }
     val libraryViewModel = remember { LibraryViewModel(container) }
 
+    // Taste exclusions: live from Room plus the AI-filter toggle. The same rules
+    // feed the ranker (via the container) and the queue's hard exclusion net.
+    val exclusionRows by container.exclusionDao.observeAll().collectAsState(initial = emptyList())
+    val aiFilterOn by container.aiFilterFlow.collectAsState(initial = false)
+    val exclusionRules = remember(exclusionRows, aiFilterOn) {
+        ExclusionRules(
+            songIds = exclusionRows.filter { it.type == ExclusionType.SONG }.map { it.key }.toSet(),
+            artistKeys = exclusionRows.filter { it.type == ExclusionType.ARTIST }.map { it.key }.toSet(),
+            aiFilterEnabled = aiFilterOn,
+        )
+    }
+
     // QA-06: shell navigation state is saveable — rotation and process death
     // restore the same tab/overlay/stack (playback itself persists in the service).
     var tab by rememberSaveable { mutableStateOf(Tab.HOME) }
@@ -326,8 +319,6 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
     var libraryPage by rememberSaveable { mutableStateOf(LibraryPage.MAIN) }
     /** Song pending in the Add-to-playlist dialog (A2); null when closed. */
     var pendingAddSong by remember { mutableStateOf<SongItem?>(null) }
-    var searchOpen by rememberSaveable { mutableStateOf(false) }
-    var searchExpanded by rememberSaveable { mutableStateOf(false) }
     var floaterMessage by remember { mutableStateOf<String?>(null) }
     var floaterIsError by remember { mutableStateOf(false) }
 
@@ -367,6 +358,11 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
         connection.radioRanker = { items -> container.recommendations.rankRadio(items) }
     }
 
+    // Hard exclusion net for auto-added radio tracks (blocklist + optional AI filter).
+    LaunchedEffect(exclusionRules) {
+        connection.isExcluded = { item -> exclusionRules.excludes(item) }
+    }
+
     // Connectivity recovery and playback errors surface as a bottom floater.
     // Going offline relies on the persistent offline bar under the header only
     // (QA-10: no duplicate offline floater covering the mini-player).
@@ -401,24 +397,6 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
 
-    fun closeSearch() {
-        searchViewModel.clearQuery()
-        searchOpen = false
-        searchExpanded = false
-        keyboardController?.hide()
-        focusManager.clearFocus()
-    }
-
-    // Expanded results mean the user is done typing: drop the IME so the bottom
-    // nav and Back are usable again (hide() inside the IME action is unreliable).
-    LaunchedEffect(searchExpanded) {
-        if (searchExpanded) {
-            focusManager.clearFocus(force = true)
-            delay(120)
-            keyboardController?.hide()
-        }
-    }
-
     /** Pop one artist page: related-artist → previous artist; top artist → back to search/tab. */
     fun closeArtist() {
         focusManager.clearFocus()
@@ -452,7 +430,7 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
     BackHandler(
         enabled = showSettings || showPlayer || playlistId != null || mixCollection != null ||
             collectionSeed != null ||
-            categorySeed != null || artistStack.isNotEmpty() || searchOpen ||
+            categorySeed != null || artistStack.isNotEmpty() ||
             libraryPage != LibraryPage.MAIN
     ) {
         when {
@@ -464,7 +442,6 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
             categorySeed != null -> categorySeed = null
             libraryPage != LibraryPage.MAIN -> libraryPage = LibraryPage.MAIN
             artistStack.isNotEmpty() -> closeArtist()
-            else -> closeSearch()
         }
     }
 
@@ -501,6 +478,41 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
         }
     }
 
+    /**
+     * Opens the artist page for the player's artist line. Queue rows often lack
+     * artist refs, so a missing browseId is resolved from the local catalogue,
+     * then from a live search, before giving up.
+     */
+    fun openArtistFromPlayer(item: SongItem) {
+        showPlayer = false
+        keyboardController?.hide()
+        if (!item.browseId.isNullOrBlank()) {
+            openArtist(item)
+            return
+        }
+        scope.launch {
+            val name = item.title.trim()
+            if (name.isBlank()) return@launch
+            val known = runCatching { container.artistDao.all() }
+                .getOrDefault(emptyList())
+                .firstOrNull { normalizeArtistKey(it.name) == normalizeArtistKey(name) }
+                ?.browseId
+            val resolved = known ?: runCatching {
+                container.youTube.search(name)
+                    .firstOrNull {
+                        it.classifiedKind == ItemKind.ARTIST && !it.browseId.isNullOrBlank()
+                    }?.browseId
+            }.getOrNull()
+            if (resolved.isNullOrBlank()) {
+                showMessage("Couldn't find $name's artist page")
+                return@launch
+            }
+            if (artistStack.lastOrNull()?.browseId != resolved) {
+                artistStack = artistStack + item.copy(browseId = resolved, kind = ItemKind.ARTIST)
+            }
+        }
+    }
+
     /** Route a tapped catalogue row: artist → artist page; album/playlist → collection page. */
     fun handleCatalogueTap(item: SongItem) {
         when (item.classifiedKind) {
@@ -525,9 +537,9 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
     val nonPlayableMessage = "Album and playlist pages are coming in the next phase."
 
     /**
-     * Plays a song tapped in search: remembers it, closes (and clears) search and opens the
-     * full player. Picking music is a navigation step - the stale search shouldn't sit in the
-     * back stack (artist taps keep it, since you may want to keep browsing after going back).
+     * Plays a song tapped in search: remembers it and opens the full player over
+     * the Search tab. The results stay underneath, so Back from the player returns
+     * to exactly where the user was.
      */
     fun playFromSearch(items: List<SongItem>, index: Int) {
         val tapped = items.getOrNull(index)
@@ -539,16 +551,37 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
         searchViewModel.recordPlayed(tapped)
         keyboardController?.hide()
         focusManager.clearFocus()
-        closeSearch()
         showPlayer = true
     }
 
-    /** Switch tab and dismiss every detail overlay stacked above it. */
-    fun selectTab(target: Tab) {
+    /**
+     * Block the current song: it leaves the queue (skipping to the next track)
+     * and can never be auto-queued or recommended again.
+     */
+    fun excludeCurrentSong() {
+        val index = connection.currentIndex
+        val item = connection.queueItems.getOrNull(index) ?: return
+        scope.launch {
+            container.excludeSong(item)
+            homeViewModel.refreshForYou()
+        }
+        connection.removeFromQueue(index)
+        showMessage("Excluded ${item.title}")
+    }
+
+    /** Block an artist everywhere: their songs leave For you, Discover and radio. */
+    fun excludeArtist(name: String, thumbnailUrl: String?) {
+        if (name.isBlank()) return
+        scope.launch {
+            container.excludeArtist(name, thumbnailUrl)
+            homeViewModel.refreshForYou()
+        }
+        showMessage("Excluded artist $name")
+    }
+
+    /** Switch tab and dismiss every detail overlay stacked above it. */    fun selectTab(target: Tab) {
         tab = target
         showSettings = false
-        searchOpen = false
-        searchExpanded = false
         artistStack = emptyList()
         categorySeed = null
         collectionSeed = null
@@ -571,14 +604,10 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
                         AppHeader(
                             title = when (tab) {
                                 Tab.HOME -> "Home"
+                                Tab.SEARCH -> "Search"
                                 Tab.LIBRARY -> "Library"
                             },
-                            viewModel = searchViewModel,
-                            searchOpen = searchOpen,
-                            onOpenSearch = { searchOpen = true },
                             onOpenSettings = { showSettings = true },
-                            onStartIdentify = { startIdentify() },
-                            onSubmitExpand = { searchExpanded = true },
                         )
                         // Slim offline bar directly under the header (animated in/out).
                         AnimatedVisibility(
@@ -614,6 +643,12 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
                             onClick = { selectTab(Tab.HOME) },
                             icon = { Icon(Icons.Rounded.Home, contentDescription = "Home") },
                             label = { Text("Home") },
+                        )
+                        NavigationBarItem(
+                            selected = tab == Tab.SEARCH && !showSettings,
+                            onClick = { selectTab(Tab.SEARCH) },
+                            icon = { Icon(Icons.Rounded.Search, contentDescription = "Search") },
+                            label = { Text("Search") },
                         )
                         NavigationBarItem(
                             selected = tab == Tab.LIBRARY && !showSettings,
@@ -654,15 +689,27 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
                             onOpenCategory = { categorySeed = it },
                             onOpenArtist = { openArtist(it) },
                             onOpenPlaylist = { playlistId = it },
-                            onOpenLibrary = {
-                                tab = Tab.LIBRARY; showSettings = false
-                                searchOpen = false; searchExpanded = false
+                            onOpenLibrary = { selectTab(Tab.LIBRARY) },
+                        )
+                        Tab.SEARCH -> SearchPage(
+                            viewModel = searchViewModel,
+                            onPlayItems = ::playFromSearch,
+                            onPlayNext = { song ->
+                                connection.playNext(song)
+                                showMessage("Will play next: ${song.title}")
                             },
+                            onAddToQueue = { song ->
+                                connection.addToQueue(song)
+                                showMessage("Added to queue: ${song.title}")
+                            },
+                            onNonPlayable = { item -> handleCatalogueTap(item) },
+                            onAddToPlaylist = { pendingAddSong = it },
+                            onStartIdentify = { startIdentify() },
                         )
                         Tab.LIBRARY -> LibraryScreen(
                             viewModel = libraryViewModel,
                             onPlayItems = { items, index -> playItems(items, index, "Library") },
-                            onGoSearch = { searchOpen = true; searchExpanded = false },
+                            onGoSearch = { selectTab(Tab.SEARCH) },
                             onOpenPage = { libraryPage = it },
                             onOpenPlaylist = { playlistId = it },
                             onOpenAlbum = { collectionSeed = it },
@@ -688,78 +735,6 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
                             onBack = { showSettings = false },
                             onCheckForUpdates = { checkForUpdates(manual = true) },
                         )
-                    }
-                }
-
-                // Inline search overlay: current tab stays underneath; panel drops from the header.
-                // Compact height wraps the content; expanded fills the content area.
-                AnimatedVisibility(
-                    visible = searchOpen && !showSettings,
-                    enter = fadeIn(tween(200)) + expandVertically(tween(300), expandFrom = Alignment.Top),
-                    exit = fadeOut(tween(180)) + shrinkVertically(tween(250), shrinkTowards = Alignment.Top),
-                ) {
-                    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                        if (!searchExpanded) {
-                            Box(
-                                modifier = Modifier.fillMaxSize()
-                                    .background(Color.Black.copy(alpha = 0.35f))
-                                    .clickable { closeSearch() }
-                            )
-                        }
-                        val searchState = searchViewModel.state
-                        val compactRows = when {
-                            searchState.query.isNotBlank() -> searchState.liveResults.size.coerceAtMost(6).coerceAtLeast(1)
-                            searchState.previousSongs.isNotEmpty() -> searchState.previousSongs.size.coerceAtMost(5)
-                            else -> 1
-                        }
-                        // Extra height only when the "Show more" button is actually
-                        // rendered (live results, non-blank query) - otherwise the
-                        // panel kept a 48dp empty coloured strip at the bottom.
-                        val showMoreVisible = searchState.query.isNotBlank() &&
-                            searchState.liveResults.isNotEmpty()
-                        val recentHeaderVisible = searchState.query.isBlank() &&
-                            searchState.previousSongs.isNotEmpty()
-                        val compactHeight = (
-                            16.dp +
-                                SearchPanelRowHeight * compactRows +
-                                (if (recentHeaderVisible) SearchRecentHeaderHeight else 0.dp) +
-                                (if (showMoreVisible) 48.dp else 0.dp)
-                            ).coerceAtMost(maxHeight * 0.8f)
-                        val animatedHeight by animateDpAsState(
-                            targetValue = if (searchExpanded) maxHeight else compactHeight,
-                            animationSpec = tween(durationMillis = 300),
-                            label = "searchPanelSize",
-                        )
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.TopCenter)
-                                .fillMaxWidth()
-                                .height(animatedHeight)
-                                .blockTouchesBehind()
-                                .background(
-                                    MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp),
-                                )
-                        ) {
-                            SearchOverlay(
-                                viewModel = searchViewModel,
-                                expanded = searchExpanded,
-                                onPlayItems = ::playFromSearch,
-                                onPlayNext = { song ->
-                                    connection.playNext(song)
-                                    showMessage("Will play next: ${song.title}")
-                                },
-                                onAddToQueue = { song ->
-                                    connection.addToQueue(song)
-                                    showMessage("Added to queue: ${song.title}")
-                                },
-                                onNonPlayable = { item -> handleCatalogueTap(item) },
-                                onAddToPlaylist = { pendingAddSong = it },
-                                onShowMore = { searchExpanded = true },
-                                onCloseSearch = { closeSearch() },
-                                onCollapse = { searchExpanded = false },
-                            )
-                        }
                     }
                 }
                 // Artist page: rendered INSIDE the Scaffold content so the bottom nav
@@ -795,6 +770,7 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
                             onOpenPlaylist = { collectionSeed = it },
                             onAddToPlaylist = { pendingAddSong = it },
                             onShowMessage = { showMessage(it) },
+                            onExcludeArtist = { item -> excludeArtist(item.title, item.thumbnailUrl) },
                         )
                     }
                 }
@@ -810,7 +786,7 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
                         page = libraryPage,
                         viewModel = libraryViewModel,
                         onBack = { libraryPage = LibraryPage.MAIN },
-                        onGoSearch = { searchOpen = true; searchExpanded = false },
+                        onGoSearch = { selectTab(Tab.SEARCH) },
                         onPlayItems = { items, index -> playItems(items, index, "Library") },
                         onPlayNext = { song ->
                             connection.playNext(song)
@@ -922,8 +898,7 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
                             onDeleted = { playlistId = null },
                             onFindSongs = {
                                 playlistId = null
-                                searchOpen = true
-                                searchExpanded = false
+                                selectTab(Tab.SEARCH)
                             },
                             onShowMessage = { showMessage(it) },
                         )
@@ -972,7 +947,7 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
 
         // Add-to-playlist dialog (A2): over every overlay, under the floater.
         pendingAddSong?.let { song ->
-            AddToPlaylistDialog(
+            AddToPlaylistSheet(
                 container = container,
                 song = song,
                 onDismiss = { pendingAddSong = null },
@@ -1007,10 +982,9 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
         // QA-08: persistent mini-player hoisted above the Scaffold so playback
         // control never disappears while browsing. The bottom nav is visible on
         // every page (only the full player replaces it), so the mini-player
-        // always sits right above it (80dp). Hidden under the full player and
-        // expanded search (which hides the nav).
+        // always sits right above it (80dp). Hidden under the full player.
         AnimatedVisibility(
-            visible = connection.hasQueue && !showPlayer && !searchExpanded,
+            visible = connection.hasQueue && !showPlayer,
             modifier = Modifier.align(Alignment.BottomCenter)
                 .padding(bottom = 80.dp)
                 .navigationBarsPadding(),
@@ -1077,10 +1051,8 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
                         }
                     }
                 },
-                onOpenArtist = {
-                    showPlayer = false
-                    openArtist(it)
-                },
+                onOpenArtist = { openArtistFromPlayer(it) },
+                onExclude = { excludeCurrentSong() },
             )
         }
 
@@ -1117,8 +1089,7 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
                 onClose = { showIdentify = false },
                 onIdentified = { query ->
                     showIdentify = false
-                    searchOpen = true
-                    searchExpanded = true
+                    selectTab(Tab.SEARCH)
                     searchViewModel.onQueryChange(query)
                     searchViewModel.submit(query)
                 },
@@ -1139,104 +1110,30 @@ fun DozeApp(container: AppContainer, connection: PlayerConnection, connectivity:
 }
 
 /**
- * Persistent app header: big tab title ("Home"/"Library") left, then
- * Settings and Search on the right. Open: search expands horizontally into a
- * borderless pill input in the same row, with Cancel; the title animates out.
+ * Persistent app header: big tab title ("Home"/"Search"/"Library") left and the
+ * Settings action right. Search lives in its own bottom-nav tab now.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AppHeader(
     title: String,
-    viewModel: SearchViewModel,
-    searchOpen: Boolean,
-    onOpenSearch: () -> Unit,
     onOpenSettings: () -> Unit,
-    onStartIdentify: () -> Unit,
-    onSubmitExpand: () -> Unit,
 ) {
-    val focusRequester = remember { FocusRequester() }
-    val focusManager = LocalFocusManager.current
-    val keyboardController = LocalSoftwareKeyboardController.current
-    LaunchedEffect(searchOpen) {
-        if (searchOpen) focusRequester.requestFocus()
-    }
-    AnimatedContent(
-        targetState = searchOpen,
+    Row(
         // statusBarsPadding only: this header is at the TOP of the screen.
-        modifier = Modifier.statusBarsPadding(),
-        transitionSpec = {
-            (fadeIn(tween(220)) + expandHorizontally(tween(320, easing = FastOutSlowInEasing)) { it })
-                .togetherWith(fadeOut(tween(150)) + shrinkHorizontally(tween(250)) { it })
-        },
-        label = "headerSearchExpansion",
-    ) { open ->
-        if (!open) {
-            Row(
-                modifier = Modifier.fillMaxWidth()
-                    .padding(start = 20.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.headlineLarge,
-                    maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                IconButton(onClick = onOpenSettings) {
-                    Icon(Icons.Rounded.Settings, contentDescription = "Settings")
-                }
-                IconButton(onClick = onOpenSearch) {
-                    Icon(Icons.Rounded.Search, contentDescription = "Search")
-                }
-            }
-        } else {
-            Row(
-                // 2dp vertical padding: the search field and the panel below it are
-                // both dark grey - a bigger gap read as two separate blocks (user report).
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                TextField(
-                    value = viewModel.state.query,
-                    onValueChange = viewModel::onQueryChange,
-                    placeholder = { Text("Search") },
-                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                    trailingIcon = {
-                        if (viewModel.state.query.isNotEmpty()) {
-                            IconButton(onClick = { viewModel.clearQuery() }) {
-                                Icon(Icons.Filled.Clear, contentDescription = "Clear text")
-                            }
-                        } else {
-                            // Identify music (Shazam-style): only while the field is empty,
-                            // it is replaced by the clear ✕ as soon as the user types.
-                            IconButton(onClick = onStartIdentify) {
-                                Icon(MicIcon, contentDescription = "Identify song")
-                            }
-                        }
-                    },
-                    singleLine = true,
-                    shape = RoundedCornerShape(50),
-                    colors = TextFieldDefaults.colors(
-                        // Same container as the search panel below (surfaceContainerHigh):
-                        // the default lighter field colour read as a separate block.
-                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        focusedIndicatorColor = Color.Transparent,
-                        unfocusedIndicatorColor = Color.Transparent,
-                        disabledIndicatorColor = Color.Transparent,
-                    ),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = {
-                        viewModel.submit()
-                        onSubmitExpand()
-                        // Drop focus so the IME does not swallow the first Back press.
-                        keyboardController?.hide()
-                        focusManager.clearFocus(force = true)
-                    }),
-                    modifier = Modifier.weight(1f).focusRequester(focusRequester),
-                )
-            }
+        modifier = Modifier.statusBarsPadding()
+            .fillMaxWidth()
+            .padding(start = 20.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.headlineLarge,
+            maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        IconButton(onClick = onOpenSettings) {
+            Icon(Icons.Rounded.Settings, contentDescription = "Settings")
         }
     }
 }

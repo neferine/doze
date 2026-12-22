@@ -16,6 +16,27 @@ object ReleaseNotes {
 
     val entries: List<ReleaseNote> = listOf(
         ReleaseNote(
+            version = "1.7.0",
+            title = "Better search and queue, block what you don't like",
+            items = listOf(
+                "Search has its own page in the bottom bar: results update as you type, " +
+                    "with a mixed Top view, per-type filters and completion chips.",
+                "The queue opens full screen: swipe a song away to remove it, edit several " +
+                    "at once, and it lists only what's next.",
+                "New bottom bar in the queue with Shuffle, Repeat and a Sleep timer " +
+                    "(5-60 minutes, or end of track).",
+                "Block songs or artists you never want recommended again - the block icon " +
+                    "lives in the player and on artist pages, and Settings can unblock them.",
+                "Optional filter for likely AI music (best effort, name-based).",
+                "Home refresh by pulling down (the whole feed updates before the spinner ends), " +
+                    "with a skeleton loader instead of blank space.",
+                "The artist name in the player always opens the artist page.",
+                "Followed artists in Library show their real artwork.",
+                "Adding to a playlist is a bottom sheet now: add to several, then Done.",
+                "Room database upgraded to v6 for the new exclusions.",
+            ),
+        ),
+        ReleaseNote(
             version = "1.6.0",
             title = "Keep your library",
             items = listOf(

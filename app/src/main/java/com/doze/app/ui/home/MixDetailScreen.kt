@@ -186,8 +186,10 @@ private fun MixHero(collection: MixCollection) {
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                text = (if (collection.items.size == 1) "1 song" else "${collection.items.size} songs") +
-                    " · " + collection.subtitle,
+                text = buildString {
+                    append(if (collection.items.size == 1) "1 song" else "${collection.items.size} songs")
+                    collection.subtitle.takeIf { it.isNotBlank() }?.let { append(" · ").append(it) }
+                },
                 style = MaterialTheme.typography.bodyMedium,
                 color = Color.White.copy(alpha = 0.78f),
                 maxLines = 1,

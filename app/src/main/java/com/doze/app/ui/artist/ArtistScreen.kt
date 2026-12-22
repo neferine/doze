@@ -61,6 +61,7 @@ import coil.request.ImageRequest
 import com.doze.app.data.AppContainer
 import com.doze.app.ui.components.ArtworkImage
 import com.doze.app.ui.components.BackButton
+import com.doze.app.ui.components.BlockIcon
 import com.doze.app.ui.components.EmptyState
 import com.doze.app.ui.components.ErrorState
 import com.doze.app.ui.components.LoadingState
@@ -90,6 +91,7 @@ fun ArtistScreen(
     onOpenPlaylist: (SongItem) -> Unit = {},
     onAddToPlaylist: (SongItem) -> Unit = {},
     onShowMessage: (String) -> Unit = {},
+    onExcludeArtist: ((SongItem) -> Unit)? = null,
 ) {
     val viewModel = remember(seed.browseId) { ArtistViewModel(container, seed) }
     val state = viewModel.state
@@ -134,6 +136,7 @@ fun ArtistScreen(
                             )
                         },
                         onShuffle = { onPlayItems(state.topSongs.shuffled(), 0) },
+                        onExclude = onExcludeArtist?.let { exclude -> { exclude(hero) } },
                     )
                 }
 
@@ -336,6 +339,7 @@ private fun ActionRow(
     onToggleFollow: () -> Unit,
     onShare: () -> Unit,
     onShuffle: () -> Unit,
+    onExclude: (() -> Unit)? = null,
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -350,6 +354,16 @@ private fun ActionRow(
         }
         IconButton(onClick = onShare) {
             Icon(Icons.Filled.Share, contentDescription = "Share", tint = MaterialTheme.colorScheme.onSurface)
+        }
+        if (onExclude != null) {
+            // Never auto-recommend or auto-queue this artist again.
+            IconButton(onClick = onExclude) {
+                Icon(
+                    BlockIcon,
+                    contentDescription = "Exclude artist from taste",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
         Spacer(Modifier.weight(1f))
         if (canPlay) {

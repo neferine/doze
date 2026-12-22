@@ -17,6 +17,7 @@ import com.doze.core.SongItem
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -125,24 +126,27 @@ class LibraryViewModel(private val container: AppContainer) : ViewModel() {
         }
         viewModelScope.launch {
             // Follows store browseIds only: resolve display names/artwork from the
-            // local artists catalogue (kept fresh whenever an artist page is opened).
-            val artists = runCatching { container.artistDao.all() }.getOrDefault(emptyList())
-            container.libraryRepository.followedIds.catch { }.collect { ids ->
-                val followed = ids.toSet()
-                state = state.copy(
-                    followedArtists = artists
-                        .filter { it.browseId in followed }
-                        .map {
-                            SongItem(
-                                id = "",
-                                title = it.name,
-                                thumbnailUrl = it.thumbnailUrl,
-                                browseId = it.browseId,
-                                kind = com.doze.core.ItemKind.ARTIST,
-                            )
-                        }
-                )
-            }
+            // local artists catalogue. Combined with the live artists flow so the row
+            // updates as soon as an artist page refreshes its artwork.
+            combine(
+                container.libraryRepository.followedIds.catch { emit(emptyList()) },
+                container.artistDao.observeAll().catch { emit(emptyList()) },
+            ) { ids, artists -> ids.toSet() to artists }
+                .collect { (followed, artists) ->
+                    state = state.copy(
+                        followedArtists = artists
+                            .filter { it.browseId in followed }
+                            .map {
+                                SongItem(
+                                    id = "",
+                                    title = it.name,
+                                    thumbnailUrl = it.thumbnailUrl,
+                                    browseId = it.browseId,
+                                    kind = com.doze.core.ItemKind.ARTIST,
+                                )
+                            }
+                    )
+                }
         }
         viewModelScope.launch {
             container.database.downloadDao().observeAll()

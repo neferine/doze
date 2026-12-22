@@ -261,3 +261,33 @@ val SkipPreviousIcon: ImageVector = filledMediaIcon("SkipPrevious") {
     lineTo(18f, 6f)
     close()
 }
+
+/** Clock-with-arrow (recent searches, search page) — standard material path, drawn locally. */
+val HistoryIcon: ImageVector = filledPathIcon(
+    "History",
+    "M13 3c-4.97 0-9 4.03-9 9H1l3.89 3.89.07.14L9 12H6c0-3.87 3.13-7 7-7s7 3.13 7 7-3.13 7-7 7" +
+            "c-1.93 0-3.68-.79-4.94-2.06l-1.42 1.42C8.27 19.99 10.51 21 13 21c4.97 0 9-4.03 9-9s-4.03-9-9-9z" +
+            "m-1 5v5l4.28 2.54.72-1.21-3.5-2.08V8H12z"
+)
+
+/** Circle with a diagonal slash (exclude from taste) — standard material "block" path. */
+val BlockIcon: ImageVector = filledPathIcon(
+    "Block",
+    "M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zM4 12c0-4.42 3.58-8 8-8 " +
+            "1.85 0 3.55.63 4.9 1.69L5.69 16.9C4.63 15.55 4 13.85 4 12zm8 8c-1.85 0-3.55-.63-4.9-1.69" +
+            "L18.31 7.1C19.37 8.45 20 10.15 20 12c0 4.42-3.58 8-8 8z"
+)
+
+/** Stopwatch (sleep timer) — standard material "timer" path. */
+val TimerIcon: ImageVector = filledPathIcon(
+    "Timer",
+    "M15 1H9v2h6V1zm-4 13h2V8h-2v6zm8.03-6.61l1.42-1.42c-.43-.51-.9-.99-1.41-1.41l-1.42 " +
+            "1.42A8.962 8.962 0 0 0 12 4c-4.97 0-9 4.03-9 9s4.03 9 9 9 9-4.03 9-9c0-2.12-.74-4.07" +
+            "-1.97-5.61zM12 20c-3.87 0-7-3.13-7-7s3.13-7 7-7 7 3.13 7 7-3.13 7-7 7z"
+)
+
+/** Minus in a circle (queue edit mode) — standard material "remove_circle" path. */
+val MinusCircleIcon: ImageVector = filledPathIcon(
+    "MinusCircle",
+    "M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm5 11H7v-2h10v2z"
+)

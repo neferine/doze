@@ -66,7 +66,9 @@ class LibraryRepository(private val database: DozeDatabase) {
         val artists = item.artistRefs.mapNotNull { ref ->
             ref.browseId?.let { ArtistEntity(it, ref.name, null, now) }
         }
-        if (artists.isNotEmpty()) database.artistDao().upsertAll(artists)
+        // Merged, not replaced: these refs carry no artwork, and a REPLACE would
+        // wipe the image the Library follow row renders.
+        artists.forEach { database.artistDao().upsertMerged(it) }
         val albumRef = item.albumRef
         albumRef?.browseId?.let { albumId ->
             database.albumDao().upsert(
@@ -86,7 +88,8 @@ class LibraryRepository(private val database: DozeDatabase) {
     suspend fun upsertArtist(item: SongItem) {
         val browseId = item.browseId ?: return
         val now = System.currentTimeMillis()
-        database.artistDao().upsert(ArtistEntity(browseId, item.title, item.thumbnailUrl, now))
+        // Merged: a seed without artwork must not erase the hero image stored earlier.
+        database.artistDao().upsertMerged(ArtistEntity(browseId, item.title, item.thumbnailUrl, now))
     }
 
     suspend fun createPlaylist(name: String): Long {

@@ -11,7 +11,7 @@ import java.security.MessageDigest
 import java.util.concurrent.Callable
 
 /** Result of writing a mirror snapshot. */
-enum class SnapshotResult { SUCCESS, NO_SOURCE, UNAVAILABLE }
+enum class SnapshotResult { SUCCESS, NO_SOURCE, UNAVAILABLE, SKIPPED_EMPTY }
 
 /** Result of staging a restore from the backup folder. */
 sealed interface RestoreOutcome {
@@ -49,6 +49,11 @@ class RoomSnapshotter(
         val source = privateDbFile()
         if (!source.isFile || source.length() == 0L) return@withContext SnapshotResult.NO_SOURCE
         if (!store.isAvailable()) return@withContext SnapshotResult.UNAVAILABLE
+        // A fresh install (or a wiped library) must never rotate a real backup
+        // away: keep the existing mirror untouched until there is something to save.
+        if (!hasUserData(database) && store.manifests().isNotEmpty()) {
+            return@withContext SnapshotResult.SKIPPED_EMPTY
+        }
 
         val tmp = File(context.cacheDir, "doze-snapshot.tmp")
         try {
@@ -99,19 +104,7 @@ class RoomSnapshotter(
                 preferencesName = preferencesName,
             )
             if (!store.writeManifest(manifest)) return@withContext SnapshotResult.UNAVAILABLE
-            store.prune(
-                setOfNotNull(
-                    snapshotName,
-                    preferencesName,
-                    // The manifest itself must survive its own prune.
-                    "${SafUserDataStore.MANIFEST_PREFIX}$createdAtMs${SafUserDataStore.JSON_SUFFIX}",
-                    old?.snapshotName,
-                    old?.preferencesName,
-                    old?.createdAtMs?.let {
-                        "${SafUserDataStore.MANIFEST_PREFIX}$it${SafUserDataStore.JSON_SUFFIX}"
-                    },
-                )
-            )
+            pruneSnapshots()
             SnapshotResult.SUCCESS
         } catch (_: Exception) {
             fail(tmp)
@@ -182,6 +175,30 @@ class RoomSnapshotter(
         context.packageManager.getPackageInfo(context.packageName, 0).versionName
     }.getOrNull().orEmpty()
 
+    /** Remove mirror files no retained manifest references (history stays restorable). */
+    private suspend fun pruneSnapshots() {
+        val keep = store.manifests().take(RETAINED_MANIFESTS).flatMap { manifest ->
+            listOfNotNull(
+                manifest.snapshotName,
+                manifest.preferencesName,
+                "${SafUserDataStore.MANIFEST_PREFIX}${manifest.createdAtMs}${SafUserDataStore.JSON_SUFFIX}",
+            )
+        }.toSet()
+        store.prune(keep)
+    }
+
+    /** True when the database holds anything the user would miss. */
+    private fun hasUserData(database: RoomDatabase): Boolean = runCatching {
+        val db = database.openHelper.readableDatabase
+        USER_DATA_TABLES.any { table ->
+            runCatching {
+                db.query("SELECT COUNT(*) FROM $table").use { cursor ->
+                    cursor.moveToFirst() && cursor.getInt(0) > 0
+                }
+            }.getOrDefault(false)
+        }
+    }.getOrDefault(true) // on doubt, back up
+
     private fun fail(tmp: File): SnapshotResult {
         tmp.delete()
         deleteSidecars(tmp)
@@ -229,5 +246,14 @@ class RoomSnapshotter(
         const val SECTION_ROOM_DB = "room_db"
         const val SECTION_PREFERENCES = "preferences"
         private const val COPY_BUFFER = 64 * 1024
+
+        /** How many snapshot generations stay restorable in the backup folder. */
+        private const val RETAINED_MANIFESTS = 8
+
+        /** Tables that mean "there is something worth backing up". */
+        private val USER_DATA_TABLES = arrayOf(
+            "likes", "follows", "liked_albums", "playlists", "playlist_songs",
+            "listening_sessions", "play_events", "downloads",
+        )
     }
 }

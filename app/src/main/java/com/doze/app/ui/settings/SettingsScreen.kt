@@ -10,20 +10,26 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -33,11 +39,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.Coil
 import coil.ImageLoader
 import com.doze.app.BuildConfig
 import com.doze.app.data.AppContainer
+import com.doze.app.data.ExclusionType
+import com.doze.app.data.TasteExclusionEntity
 import com.doze.app.data.persistence.RestoreOutcome
 import com.doze.app.data.persistence.backupFolderPickerUri
 import com.doze.app.playback.StreamResolver
@@ -88,6 +97,9 @@ fun SettingsScreen(
     var showClearHistory by remember { mutableStateOf(false) }
     var showDeleteMirror by remember { mutableStateOf(false) }
     var showQualitySheet by remember { mutableStateOf(false) }
+    var aiFilter by remember { mutableStateOf(false) }
+    var showExclusions by remember { mutableStateOf(false) }
+    val exclusions by container.exclusionDao.observeAll().collectAsState(initial = emptyList())
     val qualitySheetState = androidx.compose.material3.rememberModalBottomSheetState(
         skipPartiallyExpanded = true
     )
@@ -157,6 +169,7 @@ fun SettingsScreen(
         cacheBytes = loadCacheSize()
         keepPlaying = container.keepPlayingAfterClose()
         checkUpdates = container.checkUpdatesAtLaunch()
+        aiFilter = container.aiFilterEnabled()
         withContext(Dispatchers.IO) {
             mirrorAvailable = container.safUserDataStore.isAvailable()
             mirrorBytes = container.safUserDataStore.totalSizeBytes()
@@ -187,13 +200,12 @@ fun SettingsScreen(
         SectionLabel("Playback")
         NavRow(
             title = "Audio quality",
-            subtitle = "${qualityLabel(quality)} - ${qualityDescription(quality)}",
+            subtitle = qualityLabel(quality),
             onClick = { showQualitySheet = true },
         )
         RowDivider()
         ToggleRow(
             title = "Keep playing after closing the app",
-            subtitle = "When off, swiping Doze from recent apps stops the music",
             checked = keepPlaying,
             onCheckedChange = {
                 keepPlaying = it
@@ -201,12 +213,28 @@ fun SettingsScreen(
             },
         )
 
+        // ---- Music preferences
+        SectionLabel("Music preferences")
+        ToggleRow(
+            title = "Filter likely AI music",
+            checked = aiFilter,
+            onCheckedChange = {
+                aiFilter = it
+                scope.launch { container.setAiFilterEnabled(it) }
+            },
+        )
+        RowDivider()
+        NavRow(
+            title = "Excluded songs & artists",
+            subtitle = if (exclusions.isEmpty()) "None yet" else "${exclusions.size} excluded",
+            onClick = { showExclusions = true },
+        )
+
         // ---- Storage
         SectionLabel("Storage")
         ActionRow(
             title = "Cache",
-            subtitle = if (cacheBytes < 0) "Calculating..."
-            else "Artwork and streams: ${formatBytes(cacheBytes)}",
+            subtitle = if (cacheBytes < 0) "Calculating..." else formatBytes(cacheBytes),
         ) {
             IconButton(onClick = { showClearCache = true }) {
                 Icon(
@@ -219,10 +247,7 @@ fun SettingsScreen(
 
         // ---- Listening history
         SectionLabel("Listening history")
-        ActionRow(
-            title = "Listening history",
-            subtitle = "Clears play history, most-played stats and the favourites built from them.",
-        ) {
+        ActionRow(title = "Listening history") {
             IconButton(onClick = { showClearHistory = true }) {
                 Icon(
                     Icons.Filled.Delete,
@@ -241,7 +266,7 @@ fun SettingsScreen(
                 backupFolderName != null && mirrorBytes >= 0 ->
                     "$backupFolderName - ${formatBytes(mirrorBytes)} - tap to manage"
                 backupFolderName != null -> "$backupFolderName - tap to manage"
-                else -> "Save your library outside the app so a reinstall keeps it"
+                else -> "No folder chosen"
             },
             onClick = { showBackupSheet = true },
         )
@@ -250,7 +275,6 @@ fun SettingsScreen(
         SectionLabel("App")
         ToggleRow(
             title = "Check for updates at launch",
-            subtitle = "Off: no check when the app starts. The manual check below still works.",
             checked = checkUpdates,
             onCheckedChange = {
                 checkUpdates = it
@@ -260,20 +284,18 @@ fun SettingsScreen(
         RowDivider()
         NavRow(
             title = "Check for updates now",
-            subtitle = "Looks for a newer version and offers to install it",
             onClick = onCheckForUpdates,
         )
         RowDivider()
         NavRow(
             title = "What's new",
-            subtitle = "Release notes for every version",
             onClick = { showWhatsNewSheet = true },
         )
 
         // ---- About
         SectionLabel("About")
-        InfoRow("Doze ${BuildConfig.VERSION_NAME}")
-        InfoRow("by neferine")
+        InfoRow("Doze ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+        InfoRow("by neferine", muted = true)
 
         Spacer(Modifier.height(96.dp))
         }
@@ -331,7 +353,7 @@ fun SettingsScreen(
                 OptionRow(
                     title = if (backupFolderUri != null) "Change backup folder"
                     else "Choose backup folder",
-                    subtitle = "Doze keeps a copy of your library there",
+                    subtitle = "",
                     selected = false,
                     onClick = {
                         showBackupSheet = false
@@ -340,8 +362,7 @@ fun SettingsScreen(
                 )
                 OptionRow(
                     title = "Restore from backup folder",
-                    subtitle = restoreStatus
-                        ?: "Replaces the current library with one saved earlier",
+                    subtitle = restoreStatus.orEmpty(),
                     selected = false,
                     onClick = {
                         showBackupSheet = false
@@ -352,7 +373,7 @@ fun SettingsScreen(
                 )
                 OptionRow(
                     title = "Delete backup contents",
-                    subtitle = "Keeps the folder; removes the saved copy",
+                    subtitle = "",
                     selected = false,
                     onClick = {
                         showBackupSheet = false
@@ -506,6 +527,66 @@ fun SettingsScreen(
             },
         )
     }
+    if (showExclusions) {
+        ExclusionsDialog(
+            exclusions = exclusions,
+            onUnblock = { row ->
+                scope.launch { container.unexclude(row.type, row.key) }
+            },
+            onDismiss = { showExclusions = false },
+        )
+    }
+}
+
+/** Manage blocked songs/artists: one row per exclusion with an unblock action. */
+@Composable
+private fun ExclusionsDialog(
+    exclusions: List<TasteExclusionEntity>,
+    onUnblock: (TasteExclusionEntity) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Excluded from taste") },
+        text = {
+            if (exclusions.isEmpty()) {
+                Text("Nothing excluded yet. Use the block icon in the player or on an artist page.")
+            } else {
+                LazyColumn(modifier = Modifier.heightIn(max = 360.dp)) {
+                    items(exclusions, key = { "${it.type}-${it.key}" }) { row ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    text = row.title,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = if (row.type == ExclusionType.ARTIST) "Artist" else "Song",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            IconButton(onClick = { onUnblock(row) }) {
+                                Icon(
+                                    Icons.Filled.Close,
+                                    contentDescription = "Unblock",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Done") }
+        },
+    )
 }
 
 /** Uppercase group label, the only separator between sections. */
@@ -556,7 +637,7 @@ private fun OptionRow(
 @Composable
 private fun ToggleRow(
     title: String,
-    subtitle: String,
+    subtitle: String = "",
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
 ) {
@@ -575,7 +656,7 @@ private fun ToggleRow(
 
 /** Row that navigates or triggers something, with a trailing chevron. */
 @Composable
-private fun NavRow(title: String, subtitle: String, onClick: () -> Unit) {
+private fun NavRow(title: String, subtitle: String = "", onClick: () -> Unit) {
     Row(
         modifier = Modifier.fillMaxWidth()
             .clickable { onClick() }
@@ -598,7 +679,7 @@ private fun NavRow(title: String, subtitle: String, onClick: () -> Unit) {
 @Composable
 private fun ActionRow(
     title: String,
-    subtitle: String,
+    subtitle: String = "",
     action: @Composable () -> Unit,
 ) {
     Row(
@@ -616,16 +697,18 @@ private fun ActionRow(
 
 /** Informational line (About). */
 @Composable
-private fun InfoRow(text: String) {
+private fun InfoRow(text: String, muted: Boolean = false) {
     Text(
         text = text,
-        style = MaterialTheme.typography.bodyLarge,
+        style = if (muted) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge,
+        color = if (muted) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
         modifier = Modifier.padding(vertical = 4.dp),
     )
 }
 
 @Composable
 private fun RowSubtitle(text: String) {
+    if (text.isBlank()) return
     Text(
         text = text,
         style = MaterialTheme.typography.bodyMedium,

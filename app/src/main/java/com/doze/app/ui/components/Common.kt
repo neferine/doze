@@ -393,9 +393,15 @@ fun FilterPill(text: String, selected: Boolean, onClick: () -> Unit) {
     ) {
         Box(
             modifier = if (selected) {
+                // Darker teal-to-cyan than the old bright accent (user feedback
+                // 2026-12-22: too light). Derived from the palette so it stays
+                // on-brand: each accent pulled toward the background.
+                val base = MaterialTheme.colorScheme
+                val deepTeal = androidx.compose.ui.graphics.lerp(base.primary, base.background, 0.45f)
+                val deepCyan = androidx.compose.ui.graphics.lerp(base.secondary, base.background, 0.35f)
                 Modifier.background(
                     brush = androidx.compose.ui.graphics.Brush.horizontalGradient(
-                        listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.secondary)
+                        listOf(deepTeal, deepCyan)
                     ),
                     shape = RoundedCornerShape(50),
                 )

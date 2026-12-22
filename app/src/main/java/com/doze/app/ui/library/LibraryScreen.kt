@@ -257,7 +257,6 @@ fun LibraryScreen(
             LibraryActionRow(
                 icon = Icons.Filled.Add,
                 title = "Import playlist",
-                subtitle = "From Spotify, Deezer or YouTube Music",
                 onClick = { showImport = true },
             )
         }
@@ -404,7 +403,7 @@ private fun SectionRow(
 private fun LibraryActionRow(
     icon: ImageVector,
     title: String,
-    subtitle: String,
+    subtitle: String = "",
     chevron: Boolean = false,
     onClick: () -> Unit,
 ) {
@@ -425,13 +424,15 @@ private fun LibraryActionRow(
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.titleMedium)
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            if (subtitle.isNotBlank()) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
         if (chevron) {
             Icon(

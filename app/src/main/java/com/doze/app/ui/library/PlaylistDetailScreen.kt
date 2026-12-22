@@ -157,12 +157,6 @@ fun PlaylistDetailScreen(
                                 Text("Shuffle")
                             }
                         }
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            text = "Tap a song to play · Long-press and drag to reorder",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
                         Spacer(Modifier.height(12.dp))
                     }
                 }

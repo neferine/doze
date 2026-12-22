@@ -11,9 +11,11 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.doze.core.AudioQuality
+import com.doze.core.ExclusionRules
 import com.doze.core.ItemKind
 import com.doze.core.SongItem
 import com.doze.core.YouTube
+import com.doze.core.artistExclusionKey
 import com.doze.core.classifiedKind
 import com.doze.app.data.persistence.PendingRestore
 import com.doze.app.data.persistence.PersistenceCoordinator
@@ -21,6 +23,7 @@ import com.doze.app.data.persistence.RestoreOutcome
 import com.doze.app.data.persistence.RoomSnapshotter
 import com.doze.app.data.persistence.SafUserDataStore
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -54,6 +57,7 @@ class AppContainer(private val appContext: Context) {
         database.recommendationImpressionDao()
     }
     val likedAlbumDao: LikedAlbumDao by lazy { database.likedAlbumDao() }
+    val exclusionDao: ExclusionDao by lazy { database.exclusionDao() }
     val libraryRepository: LibraryRepository by lazy { LibraryRepository(database) }
     val youTube: YouTube by lazy { YouTube() }
 
@@ -174,12 +178,71 @@ class AppContainer(private val appContext: Context) {
 
     private val checkUpdatesAtLaunchKey = booleanPreferencesKey("check_updates_at_launch")
 
+    private val aiFilterKey = booleanPreferencesKey("ai_music_filter")
+
     /** Automatic update check on launch (Settings toggle); manual checks always work. */
     suspend fun checkUpdatesAtLaunch(): Boolean =
         appContext.dataStore.data.first()[checkUpdatesAtLaunchKey] ?: true
 
     suspend fun setCheckUpdatesAtLaunch(value: Boolean) {
         appContext.dataStore.edit { it[checkUpdatesAtLaunchKey] = value }
+    }
+
+    /** Best-effort AI-music filter (Settings toggle); off by default. */
+    suspend fun aiFilterEnabled(): Boolean =
+        appContext.dataStore.data.first()[aiFilterKey] ?: false
+
+    suspend fun setAiFilterEnabled(value: Boolean) {
+        appContext.dataStore.edit { it[aiFilterKey] = value }
+    }
+
+    /** Live AI-filter toggle for the UI (Settings switch and the queue filter). */
+    val aiFilterFlow: kotlinx.coroutines.flow.Flow<Boolean> =
+        appContext.dataStore.data.map { it[aiFilterKey] ?: false }
+
+    // ---- Taste exclusions (blocked songs/artists) ----
+
+    /** Blocked songs/artists plus the AI filter, as the pure rules the ranker and queue use. */
+    suspend fun exclusionRules(): ExclusionRules {
+        val rows = runCatching { exclusionDao.all() }.getOrDefault(emptyList())
+        return ExclusionRules(
+            songIds = rows.filter { it.type == ExclusionType.SONG }.map { it.key }.toSet(),
+            artistKeys = rows.filter { it.type == ExclusionType.ARTIST }.map { it.key }.toSet(),
+            aiFilterEnabled = aiFilterEnabled(),
+        )
+    }
+
+    /** Never auto-recommend or auto-queue this song again. */
+    suspend fun excludeSong(song: SongItem) {
+        if (song.id.isBlank()) return
+        exclusionDao.insert(
+            TasteExclusionEntity(
+                type = ExclusionType.SONG,
+                key = song.id,
+                title = song.title,
+                thumbnailUrl = song.thumbnailUrl,
+                createdAtMs = System.currentTimeMillis(),
+            )
+        )
+    }
+
+    /** Never auto-recommend or auto-queue this artist's music again. */
+    suspend fun excludeArtist(name: String, thumbnailUrl: String? = null) {
+        val key = artistExclusionKey(name)
+        if (key.isBlank()) return
+        exclusionDao.insert(
+            TasteExclusionEntity(
+                type = ExclusionType.ARTIST,
+                key = key,
+                title = name.trim(),
+                thumbnailUrl = thumbnailUrl,
+                createdAtMs = System.currentTimeMillis(),
+            )
+        )
+    }
+
+    suspend fun unexclude(type: String, key: String) {
+        exclusionDao.remove(type, key)
     }
 
     private val onboardedKey = booleanPreferencesKey("onboarding_done")
@@ -374,7 +437,7 @@ class AppContainer(private val appContext: Context) {
     )
 
     private fun mirroredBooleanKeys() = listOf(
-        keepPlayingKey, checkUpdatesAtLaunchKey, onboardedKey,
+        keepPlayingKey, checkUpdatesAtLaunchKey, onboardedKey, aiFilterKey,
     )
 
     /** JSON object with the allow-listed preference values, for the mirror file. */

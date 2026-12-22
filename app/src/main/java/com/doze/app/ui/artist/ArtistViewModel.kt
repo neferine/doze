@@ -67,8 +67,10 @@ class ArtistViewModel(
     fun toggleFollow() {
         val nowFollowed = !state.followed
         state = state.copy(followed = nowFollowed)
+        // Prefer the page hero (real artwork) over the tapped search seed.
+        val artist = state.header ?: seed
         viewModelScope.launch {
-            runCatching { container.libraryRepository.toggleFollow(seed, !nowFollowed) }
+            runCatching { container.libraryRepository.toggleFollow(artist, !nowFollowed) }
                 .onFailure { state = state.copy(followed = !nowFollowed) }
         }
     }
@@ -101,9 +103,10 @@ class ArtistViewModel(
                 val page = container.youTube.browsePage(browseId)
                 val items = page.sections.flatMap { it.items }
                 val topSongs = items.filter { it.classifiedKind == ItemKind.SONG && it.isPlayable }
+                val header = page.header?.copy(browseId = browseId)
                 state = state.copy(
                     loading = false,
-                    header = page.header?.copy(browseId = browseId),
+                    header = header,
                     topSongs = topSongs,
                     albums = items.filter { it.classifiedKind == ItemKind.ALBUM },
                     singles = items.filter {
@@ -112,6 +115,15 @@ class ArtistViewModel(
                     playlists = items.filter { it.classifiedKind == ItemKind.PLAYLIST },
                     related = items.filter { it.classifiedKind == ItemKind.ARTIST },
                 )
+                // Keep the local artists catalogue fresh (name + artwork): the Library
+                // "Artists you follow" row renders from it. Merged, so a missing banner
+                // never erases artwork stored earlier.
+                val heroInfo = header ?: seed
+                if (!heroInfo.thumbnailUrl.isNullOrBlank()) {
+                    runCatching {
+                        container.libraryRepository.upsertArtist(heroInfo.copy(browseId = browseId))
+                    }
+                }
                 // QA-14: fill blank top-song bylines from the player author (max 5).
                 val blanks = topSongs.filter { it.artist.isBlank() }.take(5)
                 if (blanks.isNotEmpty()) {

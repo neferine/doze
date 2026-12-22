@@ -1,5 +1,10 @@
 package com.doze.app.ui.home
 
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -25,7 +30,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -39,6 +43,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -161,20 +166,33 @@ fun HomeScreen(
                 SectionHeader(
                     title = "For you",
                     subtitle = state.forYouSubtitle,
-                    onTrailingClick = { viewModel.refreshForYou() },
-                    trailingIcon = Icons.Rounded.Refresh,
-                    trailingDescription = "Refresh",
                 )
                 Spacer(Modifier.height(10.dp))
-                ForYouPager(state.forYouItems) { index ->
-                    onPlayAndOpen(state.forYouItems, index, "For you")
+                // Re-rolling after a pull keeps the old grid visible but pulses it,
+                // so the refresh is visible without blanking the page.
+                val pulse by rememberInfiniteTransition(label = "forYouPulse").animateFloat(
+                    initialValue = 1f,
+                    targetValue = 0.45f,
+                    animationSpec = infiniteRepeatable(tween(650), RepeatMode.Reverse),
+                    label = "forYouPulseAlpha",
+                )
+                Box(modifier = Modifier.alpha(if (state.forYouLoading) pulse else 1f)) {
+                    ForYouPager(state.forYouItems) { index ->
+                        onPlayAndOpen(state.forYouItems, index, "For you")
+                    }
                 }
+                Spacer(Modifier.height(24.dp))
+            } else if (state.forYouLoading) {
+                // Cold load: nothing to keep on screen yet, so show placeholder tiles.
+                SectionHeader(title = "For you")
+                Spacer(Modifier.height(10.dp))
+                ForYouSkeleton()
                 Spacer(Modifier.height(24.dp))
             }
 
             // 3. Jump back in: compact cards, songs not already in For you.
             if (jumpBackItems.isNotEmpty()) {
-                SectionHeader("Jump back in", "Pick up where you left off")
+                SectionHeader("Jump back in")
                 Spacer(Modifier.height(12.dp))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     items(jumpBackItems) { item ->
@@ -190,7 +208,6 @@ fun HomeScreen(
             if (state.playlists.isNotEmpty()) {
                 SectionHeader(
                     "Playlists",
-                    "Your local collections",
                     onTrailingClick = { onOpenLibrary() },
                 )
                 Spacer(Modifier.height(12.dp))
@@ -236,11 +253,11 @@ fun HomeScreen(
 
             // 6. Explore: the YouTube home feed, small and last (server recommends).
             if (state.browseError != null && state.browseItems.isEmpty()) {
-                SectionHeader("Explore", "More from the home feed")
+                SectionHeader("Explore")
                 Spacer(Modifier.height(12.dp))
                 ErrorState(state.browseError) { viewModel.load() }
             } else if (exploreItems.isNotEmpty()) {
-                SectionHeader("Explore", "More from the home feed")
+                SectionHeader("Explore")
                 Spacer(Modifier.height(12.dp))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     items(exploreItems) { item ->
@@ -344,6 +361,47 @@ private fun ForYouPager(items: List<SongItem>, onPlay: (Int) -> Unit) {
                         SongTile(song, Modifier.weight(1f)) { onPlay(index) }
                     }
                     repeat(4 - rowItems.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
+        }
+    }
+}
+
+/** Placeholder tiles shown while For you loads with nothing on screen yet. */
+@Composable
+private fun ForYouSkeleton() {
+    val pulse by rememberInfiniteTransition(label = "forYouSkeleton").animateFloat(
+        initialValue = 0.35f,
+        targetValue = 0.7f,
+        animationSpec = infiniteRepeatable(tween(650), RepeatMode.Reverse),
+        label = "forYouSkeletonAlpha",
+    )
+    Column(
+        modifier = Modifier.alpha(pulse),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        repeat(2) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                repeat(4) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Box(
+                            modifier = Modifier.fillMaxWidth().aspectRatio(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Box(
+                            modifier = Modifier.fillMaxWidth(0.8f).height(10.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Box(
+                            modifier = Modifier.fillMaxWidth(0.55f).height(8.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
+                        )
+                    }
                 }
             }
         }
@@ -620,7 +678,7 @@ private fun HomeCompactShelfPreview() {
             verticalArrangement = Arrangement.spacedBy(24.dp),
         ) {
             Column {
-                SectionHeader("Jump back in", "Pick up where you left off")
+                SectionHeader("Jump back in")
                 Spacer(Modifier.height(12.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     CompactSongCard(fakeSong("Trance", "Metro Boomin")) {}
@@ -628,7 +686,7 @@ private fun HomeCompactShelfPreview() {
                 }
             }
             Column {
-                SectionHeader("Playlists", "Your local collections")
+                SectionHeader("Playlists")
                 Spacer(Modifier.height(12.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     PlaylistHomeCard("Late night", 12, listOf(null, null, null), width = 128.dp) {}
